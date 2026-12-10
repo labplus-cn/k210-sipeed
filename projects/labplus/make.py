@@ -13,6 +13,7 @@ manifest_lists = {
 
 board_configs = {
     "owl_gansu": "owl_gansu",
+    "owl_xcard": "owl_xcard",
     "owl_box": "owl_2024_box",
     "owl_2024": "owl_2024",
     "owl": "owl",

@@ -39,10 +39,10 @@ class Color(object):
 
     def _expanded_threshold(self, threshold):
         expanded = []
-        for value, margin, limits in zip(threshold, self.threshold_margin, LAB_LIMITS):
+        for channel, (margin, limits) in enumerate(zip(self.threshold_margin, LAB_LIMITS)):
             low, high = limits
-            expanded.extend((max(low, int(value) - margin),
-                             min(high, int(value) + margin)))
+            expanded.extend((max(low, int(threshold[channel * 2]) - margin),
+                             min(high, int(threshold[channel * 2 + 1]) + margin)))
         return tuple(expanded)
     
     def change_camera(self):
@@ -124,21 +124,16 @@ class Color(object):
         Draw_CJK_String('识别中...', 40, 5, img, color=(0, 128, 0))
         img_roi = img.copy(roi=self.roi)
         id = None
+        best_pixels = 0
         for i in range(len(self.threshold_list)):
             threshold = self._expanded_threshold(self.threshold_list[i])
             blobs_roi = img_roi.find_blobs([threshold])
-            # blobs = img.find_blobs([self.threshold_list[i]])
             if blobs_roi:
                 for b in blobs_roi:
                     pixels = b.pixels()
-                    if(pixels>=2000):
+                    if pixels >= 2000 and pixels > best_pixels:
+                        best_pixels = pixels
                         id = i
-                        # Draw_CJK_String('ID：{0}'.format(id), self.roi[0], self.roi[1]-15, img, color=(0, 128, 0))
-                        # self.lcd.draw_string(0, 50, '5:'+str(e), self.lcd.WHITE, self.lcd.BLUE)
-                        # break
-                    else:
-                        id = None
-                        pass
             del blobs_roi
         Draw_CJK_String('ID：{0}'.format(id), self.roi[0], self.roi[1]-15, img, color=(0, 128, 0))
         self.lcd.display(img)

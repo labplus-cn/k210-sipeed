@@ -39,7 +39,7 @@ if "--build-dir" not in sys.argv and not any(arg.startswith("--build-dir=") for 
             board = filename[len(prefix):-len(suffix)]
             if board == "owl_2024_box":
                 board = "owl_box"
-            if board in ("owl", "owl_2024", "owl_gansu", "owl_box", "owl_dog",
+            if board in ("owl", "owl_2024", "owl_gansu", "owl_xcard", "owl_box", "owl_dog",
                          "classroom_kit", "1956", "amigo"):
                 sys.argv.extend(["--build-dir", os.path.join("build", board)])
 

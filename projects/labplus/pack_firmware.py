@@ -20,6 +20,7 @@ BOARDS = {
     "owl": "owl",
     "owl_2024": "owl_2024",
     "owl_gansu": "owl_gansu",
+    "owl_xcard": "owl_xcard",
     "owl_box": "owl_2024_box",
     "owl_dog": "owl_dog",
     "classroom_kit": "classroom_kit",

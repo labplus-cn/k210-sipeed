@@ -8,22 +8,29 @@
 | --- | --- | --- | --- | --- |
 | Owl | `owl` | [配置](config_board_labplus_owl.mk) | 320 × 240 | `0xF00000` / 1 MiB |
 | Owl Gansu | `owl_gansu` | [配置](config_board_labplus_owl_gansu.mk) | 320 × 240 | `0xF00000` / 1 MiB |
-| Owl Dog | `owl_dog` | [配置](config_board_labplus_owl_dog.mk) | 320 × 240 | `0xF00000` / 1 MiB |
+| Owl XCard（X-Card 配套 K210 摄像头） | `owl_xcard` | [配置](config_board_labplus_owl_xcard.mk) | 320 × 240 | `0xF00000` / 1 MiB |
+| Owl Dog（XGO 机器狗主控摄像头） | `owl_dog` | [配置](config_board_labplus_owl_dog.mk) | 320 × 240 | `0xF00000` / 1 MiB |
 | Owl 2024 | `owl_2024` | [配置](config_board_labplus_owl_2024.mk) | 240 × 240 | `0xF00000` / 1 MiB |
-| Owl 2024 Box | `owl_box` | [配置](config_board_labplus_owl_2024_box.mk) | 320 × 240 | `0xF00000` / 1 MiB |
-| Classroom Kit | `classroom_kit` | [配置](config_board_labplus_classroom_kit.mk) | 320 × 240 | `0xD00000` / 3 MiB |
+| Owl 2024 Box（南京实验箱） | `owl_box` | [配置](config_board_labplus_owl_2024_box.mk) | 320 × 240 | `0xF00000` / 1 MiB |
+| Classroom Kit（人工智能交互实验箱） | `classroom_kit` | [配置](config_board_labplus_classroom_kit.mk) | 320 × 240 | `0xD00000` / 3 MiB |
 | 1956 | `1956` | [配置](config_board_labplus_1956.mk) | 240 × 320 | `0xD00000` / 3 MiB |
 | Amigo | `amigo` | [配置](config_board_labplus_amigo.mk) | 480 × 320 | `0xD00000` / 3 MiB |
 
-### 摄像头版本与串口显示
+### 设备版本与串口显示
 
 进入 MicroPython 串口 REPL 后，欢迎语会显示下表中的板型名称，后接 `with kendryte-k210`。`os.uname().machine` 也使用同一名称。显示值来自编译时选择的板型配置。
 
-| 摄像头版本 | 构建参数 | 串口显示的板型名称 |
+| 设备版本 | 构建参数 | 串口显示的板型名称 |
 | --- | --- | --- |
 | 2.0 摄像头 | `-b owl` | `labplus_owl (2.0摄像头)` |
 | 3.1 摄像头 | `-b owl_2024` | `labplus_owl_2024 (3.1摄像头)` |
 | 甘肃 v1 摄像头 | `-b owl_gansu` | `labplus_owl_gansu (甘肃v1摄像头)` |
+| X-Card 配套 K210 摄像头 | `-b owl_xcard` | `labplus_owl_xcard` |
+| XGO 机器狗主控摄像头 | `-b owl_dog` | `labplus_owl_dog` |
+| 南京实验箱 | `-b owl_box` | `labplus_owl_2024_box` |
+| 人工智能交互实验箱 | `-b classroom_kit` | `labplus_classroom_kit` |
+
+XCard 版型的硬件配置、启动引脚及屏幕设置基于甘肃版，功能代码参考 3.1 摄像头（`owl_2024`），使用独立的 `builtin_py/labplus_owl_xcard` 和 `build/owl_xcard/` 目录。RGB 灯命令当前会报告不支持。功能代码使用 3.1 版的模型地址；打包时需通过 `--models` 指定与这些地址匹配的模型分区镜像，甘肃版模型分区不可直接视为兼容。
 
 ### 模式初始化确认与固件配套
 
@@ -97,9 +104,10 @@ cd projects/labplus
 | Owl（2.0 摄像头） | `python3 make.py -b owl build` |
 | Owl 2024（3.1 摄像头） | `python3 make.py -b owl_2024 build` |
 | Owl Gansu（甘肃 v1 摄像头） | `python3 make.py -b owl_gansu build` |
-| Owl 2024 Box | `python3 make.py -b owl_box build` |
-| Owl Dog | `python3 make.py -b owl_dog build` |
-| Classroom Kit | `python3 make.py -b classroom_kit build` |
+| Owl XCard（X-Card 配套 K210 摄像头） | `python3 make.py -b owl_xcard build` |
+| Owl 2024 Box（南京实验箱） | `python3 make.py -b owl_box build` |
+| Owl Dog（XGO 机器狗主控摄像头） | `python3 make.py -b owl_dog build` |
+| Classroom Kit（人工智能交互实验箱） | `python3 make.py -b classroom_kit build` |
 | 1956 | `python3 make.py -b 1956 build` |
 | Amigo | `python3 make.py -b amigo build` |
 
@@ -168,11 +176,38 @@ python3 pack_firmware.py -b classroom_kit --fs-dir release/filesystem/classroom_
 | Owl 2024（3.1） | [labplus_owl_2024_models_0x300000.bin](k210_model/labplus_owl_2024_models_0x300000.bin) |
 | Owl Gansu（甘肃 v1） | [owl_gansu/0x300000-c50000.bin](k210_model/owl_gansu/0x300000-c50000.bin) |
 
+3.1 摄像头的 16 MiB Flash 地址、模型和字库的实际占用见 [3.1 摄像头 Flash 布局](k210_model/owl_2024_flash_layout.md)。
+
 `owl_gansu/0x300000.bin` 包含 SPIFFS 地址范围，三分区打包时使用上表中的 `0x300000-c50000.bin`。例如，在工程目录执行甘肃版打包命令。
 
 ```powershell
 py -3 .\pack_firmware.py -b owl_gansu --models .\k210_model\owl_gansu\0x300000-c50000.bin
 ```
+
+### 甘肃 v1 原始固件包与模型
+
+项目备份的 [甘肃摄像头20250825.kfpkg](k210_model/owl_gansu/甘肃摄像头20250825.kfpkg) 与原始包的 SHA-256 一致：`f0b236e57acd4f4871838be6d58884e8f01eab7affe7f94d67d13f4c4c15d8b6`。原包的烧录清单包含三个分区：
+
+| Flash 地址 | 包内文件 | 大小 |
+| --- | --- | ---: |
+| `0x000000` | `labplus.bin` | 1,645,443 字节；清单设置 `sha256Prefix=true` |
+| `0x300000` | `0x300000-c50000.bin` | 11,729,096 字节；模型与字库合并镜像 |
+| `0xF00000` | `maixpy_spiffs.img` | 1,048,576 字节；SPIFFS 文件系统镜像 |
+
+根据合并镜像与项目文件的字节比对，以下资源位于对应 Flash 地址；它们是合并镜像中的内容，原包清单并未将它们列为独立烧录项。
+
+| Flash 地址 | 已核对的资源 |
+| --- | --- |
+| `0x300000` | 人脸检测模型 |
+| `0x380000` | 人脸关键点模型 |
+| `0x3D0000` | 人脸特征提取模型 |
+| `0x450000` | `3_2.kmodel` |
+| `0x650000` | `3_3.kmodel` |
+| `0x850000` | 自学习模型 `sipeed_learn_model` |
+| `0xA50000` | Noto 中文字库 |
+| `0xC50000` | 路标模型 `qingjiao3` |
+
+甘肃 v1 默认不使用 MNIST，原包没有配套打包该模型。虽然 [mnist.py](builtin_py/labplus_owl_gansu/mnist.py) 中保留了从 `0x610000` 加载模型的代码，但原包该地址的内容不是项目中的 MNIST 模型，不应作为可用的甘肃版 MNIST 功能。原包 `0x645000` 处也不匹配项目中的 `songti.Dzk` 字库；[画布文字接口](builtin_py/labplus_owl_gansu/labplus.py) 使用该地址时需要单独核对资源及 Flash 地址冲突。
 
 ### 人工智能交互实验箱一键编译打包
 
