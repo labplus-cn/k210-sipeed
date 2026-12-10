@@ -5,6 +5,10 @@ import gc
 from fpioa_manager import fm
 from display import Draw_CJK_String
 
+# LAB 通道的有效范围。扩大阈值时需要限制在这个范围内。
+LAB_LIMITS = ((0, 100), (-128, 127), (-128, 127))
+DEFAULT_THRESHOLD_MARGIN = (5, 10, 10)
+
 class Color(object):
     def __init__(self, lcd=None, sensor=None):
         self.lcd = lcd
@@ -14,6 +18,7 @@ class Color(object):
         # green_threshold = (0, 80, -70, -10, -0, 30)
         self.threshold_list = []
         self.color_file_exits = 0
+        self.threshold_margin = DEFAULT_THRESHOLD_MARGIN
 
         fm.register(12, fm.fpioa.GPIOHS0, force=True)
         self.key = GPIO(GPIO.GPIOHS0, GPIO.PULL_UP)
@@ -24,6 +29,21 @@ class Color(object):
         time.sleep(3)
         self.index = -1
         self.flag_add = 0
+
+    def set_threshold_margin(self, l=5, a=10, b=10):
+        """设置识别时 LAB 阈值的扩展范围，校准文件中的原值不会改变。"""
+        margin = (l, a, b)
+        if any(not isinstance(value, int) or value < 0 for value in margin):
+            raise ValueError("threshold margin must be non-negative integers")
+        self.threshold_margin = margin
+
+    def _expanded_threshold(self, threshold):
+        expanded = []
+        for value, margin, limits in zip(threshold, self.threshold_margin, LAB_LIMITS):
+            low, high = limits
+            expanded.extend((max(low, int(value) - margin),
+                             min(high, int(value) + margin)))
+        return tuple(expanded)
     
     def change_camera(self):
         try:
@@ -105,7 +125,8 @@ class Color(object):
         img_roi = img.copy(roi=self.roi)
         id = None
         for i in range(len(self.threshold_list)):
-            blobs_roi = img_roi.find_blobs([self.threshold_list[i]])
+            threshold = self._expanded_threshold(self.threshold_list[i])
+            blobs_roi = img_roi.find_blobs([threshold])
             # blobs = img.find_blobs([self.threshold_list[i]])
             if blobs_roi:
                 for b in blobs_roi:
@@ -292,4 +313,3 @@ class Color_Extractor(object):
         del self.img
         del self.lcd
         gc.collect()
-        
