@@ -56,6 +56,10 @@ def host_driver():
               n.name in ("CheckCode", "uart_handle", "AI_Uart_CMD", "AI_Uart_CMD_String")]
     exec(compile(ast.Module(body=nodes, type_ignores=[]), str(PUBLIC), "exec"), env)
     for node in ast.parse(DRIVER.read_text(encoding="utf-8")).body:
+        if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name):
+            name = node.targets[0].id
+            if name.endswith("_RETRIES"):
+                env[name] = ast.literal_eval(node.value)
         if ((isinstance(node, ast.ClassDef) and node.name in ("_CameraUART", "_ModeUART"))
                 or (isinstance(node, ast.FunctionDef) and node.name == "_control_operation")):
             exec(compile(ast.Module(body=[node], type_ignores=[]), str(DRIVER), "exec"), env)
@@ -109,6 +113,50 @@ def pair(board, fail=False):
 
 
 class EndToEndProtocolTests(unittest.TestCase):
+    def test_late_host_handshakes_through_normal_camera_listener(self):
+        for board in BOARDS:
+            with self.subTest(board=board):
+                host, device, tx, rx, events = pair(board)
+                device.uart_handle()  # The camera can poll before the host connects.
+                device.reset = lambda: device.AI_Uart_CMD(1, 1, 0xFF)
+                self.assertTrue(host.wait_for_ai_init())
+                self.assertTrue(host.connected)
+                self.assertEqual([frame[4] for frame in tx.frames], [0xFF, 0, 1, 0xFC])
+                self.assert_status_query(tx.frames, rx.frames, 0, 1)
+                self.assertEqual(events, [])
+                self.assertTrue(host.face_detect_init(1))
+                self.assertEqual(events, ["load"])
+
+    def test_legacy_protocol_probe_accepts_matching_status_zero(self):
+        host, device, tx, _, _ = pair(BOARDS[0])
+        device.reset = lambda: device.AI_Uart_CMD(1, 1, 0xFF)
+        def reply_like_previous_firmware():
+            frame = tx.frames[-1]
+            if frame[4:6] == bytes((0xFC, 0)):
+                device.uart.read()
+                device.AI_Uart_CMD(1, 1, 0xFD, [0, 0, frame[6]])
+            else:
+                device.uart_handle()
+        tx.on_write = reply_like_previous_firmware
+        self.assertTrue(host.wait_for_ai_init())
+        self.assertTrue(host.connected)
+
+    def test_missing_protocol_reply_fails_before_any_model_command(self):
+        host, device, tx, _, events = pair(BOARDS[0])
+        device.reset = lambda: device.AI_Uart_CMD(1, 1, 0xFF)
+        def ignore_capability_probe():
+            if tx.frames[-1][4] == 0xFC:
+                device.uart.read()
+            else:
+                device.uart_handle()
+        tx.on_write = ignore_capability_probe
+        with self.assertRaisesRegex(RuntimeError, "mode confirmation protocol did not reply"):
+            host.wait_for_ai_init()
+        self.assertFalse(host.connected)
+        self.assertFalse(host.lock)
+        self.assertEqual([frame[4] for frame in tx.frames], [0xFF, 0, 1, 0xFC, 0xFC, 0xFC])
+        self.assertEqual(events, [])
+
     def assert_frames_valid(self, frames, header, size):
         for frame in frames:
             self.assertEqual(frame[:2], header)
@@ -139,14 +187,19 @@ class EndToEndProtocolTests(unittest.TestCase):
         for board in BOARDS:
             with self.subTest(board=board):
                 host, device, tx, rx, events = pair(board, fail=True)
-                with self.assertRaisesRegex(RuntimeError, "initialization failed"):
+                with self.assertRaisesRegex(RuntimeError, "initialization failed.*model failed"):
                     host.switcher_mode(4, 1)
                 self.assertFalse(host.connected)
                 self.assertEqual((host.mode, device.k210.mode), (1, 1))
                 self.assertIsNone(device.face_detect)
                 self.assert_status_query(tx.frames, rx.frames, 4, 0)
                 self.assert_frames_valid(tx.frames, b"\xaa\xbb", 14)
-                self.assert_frames_valid(rx.frames, b"\xbb\xaa", 12)
+                fixed = [frame for frame in rx.frames if frame[2] == 1]
+                self.assert_frames_valid(fixed, b"\xbb\xaa", 12)
+                error, = [frame for frame in rx.frames if frame[2] == 2]
+                self.assertEqual(error[:6], bytes((0xbb, 0xaa, 2, 1, 0xfb, 4)))
+                self.assertEqual(len(error), 22 + error[20])
+                self.assertEqual(error[21:], b"model failed\xab")
 
     def test_same_mode_retry_releases_and_reloads(self):
         for board in BOARDS:

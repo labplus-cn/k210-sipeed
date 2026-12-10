@@ -29,7 +29,9 @@
 
 3.1 摄像头和甘肃 v1 摄像头的模式初始化增加了串口确认。主控 `smartcamera_new.py` 的 `switcher_mode()` 和各模式的 `*_init()` 在摄像头确认模型加载成功后才返回；模式初始化确认最多等待约 54 秒，超时抛出 `RuntimeError`。模式退出和复位确认各最多等待约 18 秒，复位后的通信握手最多等待约 54 秒，避免无响应时无限等待。主控会串行化物理 UART 写入，并在切换开始时作废旧模式对象的 UART 句柄，避免旧识别请求进入新模式。失败后可检查供电、接线和模型文件，再重新初始化。
 
-使用该版本主控驱动时，必须同时更新摄像头固件。旧摄像头固件不支持初始化状态查询，无法与该版本主控驱动完成模式初始化。当前修改覆盖 3.1 和甘肃 v1，2.0 及其他板型尚不支持该协议。语音识别入口当前显式提示固件不支持，避免主控误以为已切换成功。主控在初始化命令后发送 `01 01 FC` 查询，数据字节为模式号和请求编号；摄像头返回 `01 01 FD`，数据字节为模式号、结果（`1` 成功、`0` 失败）和请求编号。摄像头在初始化失败、退出模式失败或识别处理抛出异常时会发送 `01 FB` 变长错误文本帧；主控将错误文本打印到 REPL 串口日志，并在初始化失败时把文本附加到异常中。连续运行错误每秒最多回传一条，主控只接受编号匹配的初始化结果。
+3.1 和甘肃 v1 固件上电后直接进入 UART 监听。主控晚接入时，摄像头仍能响应复位和握手命令。主控完成基础握手后，使用保留模式号 `0` 查询摄像头是否支持模式确认协议。约 3 秒内没有收到匹配回复时，主控会提示检查串口和固件配套。
+
+主控驱动需配套支持模式确认协议的 3.1 或甘肃 v1 固件。已经支持该协议的旧版固件可通过探测。2.0 及其他板型尚不支持该协议。语音识别入口当前显式提示固件不支持，避免主控误以为已切换成功。主控在初始化命令后发送 `01 01 FC` 查询，数据字节为模式号和请求编号。摄像头返回 `01 01 FD`，数据字节为模式号、结果（`1` 成功、`0` 失败）和请求编号。摄像头在初始化失败、退出模式失败或识别处理抛出异常时会发送 `01 FB` 变长错误文本帧。主控将错误文本打印到 REPL 串口日志，并在初始化失败时把文本附加到异常中。连续运行错误每秒最多回传一条，主控只接受编号匹配的初始化结果。
 
 ## 从源码构建
 
@@ -128,10 +130,26 @@ py -3 .\pack_firmware.py -b owl_2024
 python3 pack_firmware.py -b owl_2024
 ```
 
-脚本按板型配置将 [`spiffs/fs`](spiffs/fs/) 中的文件生成 SPIFFS 镜像，保存到 `build/owl_2024/maixpy_spiffs.img`，并和主程序、模型一起写入 KFlash 烧录包。单独生成镜像可在 Linux 中运行以下命令。
+Owl 系列脚本按板型配置将 [`spiffs/fs`](spiffs/fs/) 中的文件生成 SPIFFS 镜像，保存到对应的 `build/<板型>/maixpy_spiffs.img`，并和主程序、模型一起写入 KFlash 烧录包。`release/filesystem/<板型>/` 是旧版发布清单使用的板型资源源目录。人工智能实验箱默认直接使用归档的 [`release/source_packages/maixpy_classroom/fs.img`](release/source_packages/maixpy_classroom/fs.img)，不从源目录重新生成。单独生成镜像可在 Linux 中运行以下命令。
 
 ```sh
 python3 make.py -b owl_2024 mkfs
+```
+
+### 文件系统目录与镜像
+
+目录中的图片和资源文件是 SPIFFS 镜像的输入，真正烧录到 K210 Flash 的是生成后的 `fs.img`。人工智能实验箱的对应关系如下：
+
+| 类型 | 路径 | 用途 |
+| --- | --- | --- |
+| 实验箱源目录 | [`release/filesystem/classroom_kit`](release/filesystem/classroom_kit/) | 需要重新生成镜像时使用 |
+| 通用 Owl 源目录 | [`spiffs/fs`](spiffs/fs/) | Owl、Owl 2024、甘肃等板型的通用打包输入 |
+| 实验箱实际镜像 | [`release/source_packages/maixpy_classroom/fs.img`](release/source_packages/maixpy_classroom/fs.img) | 默认直接放入实验箱 KFPKG，地址 `0xD00000`，大小 3 MiB |
+
+实验箱需要从源目录重新生成镜像时，显式传入 `--fs-dir`：
+
+```sh
+python3 pack_firmware.py -b classroom_kit --fs-dir release/filesystem/classroom_kit
 ```
 
 | Flash 地址 | 输入 |
@@ -155,6 +173,16 @@ python3 make.py -b owl_2024 mkfs
 ```powershell
 py -3 .\pack_firmware.py -b owl_gansu --models .\k210_model\owl_gansu\0x300000-c50000.bin
 ```
+
+### 人工智能交互实验箱一键编译打包
+
+在 Linux 或 WSL 中进入 `projects/labplus`，使用一条命令编译 `classroom_kit` 固件、生成文件系统镜像并打包 KFPKG：
+
+```sh
+python3 pack_firmware.py -b classroom_kit --build
+```
+
+脚本先执行 `make.py -b classroom_kit build`，默认直接使用归档的 [`fs.img`](release/source_packages/maixpy_classroom/fs.img)，并按 [实验箱烧录清单](release/labplus_classroom_kit_manifest.json) 输出 `build/classroom_kit/labplus_classroom_kit_package-YYYY-MM-DD.kfpkg`。包内包含主程序、字库、三个独立模型和文件系统，地址与[原始 KFPKG 备份](release/source_packages/maixpy_classroom/README.md)一致。省略 `--build` 时，脚本使用已有的 `build/classroom_kit/labplus.bin` 直接打包。需要从文件目录重新生成镜像时，显式传入 `--fs-dir release/filesystem/classroom_kit`。
 
 ## 启动与代码位置
 

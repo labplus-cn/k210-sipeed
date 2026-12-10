@@ -171,7 +171,6 @@ class AICamera(object):
       
         # 开始串口监听程序
         time.sleep(0.5)
-        self.send_to_zkb_init()
         self.uart_listen()
 
     def CheckCode(self, tmp):
@@ -234,39 +233,6 @@ class AICamera(object):
             return start
         return len(buf)
 
-    def _uart_handshake(self):
-        self._uart_read_pending()
-        start = self._uart_find_header(0)
-        buf = self._uart_rx
-        while len(buf) - start >= 12:
-            if buf[start + 2] != 0x01 or buf[start + 3] != 0x01:
-                start = self._uart_find_header(start + 1)
-                continue
-            subcommand = buf[start + 4]
-            if subcommand not in (0x00, 0x01, 0xFF):
-                start = self._uart_find_header(start + 1)
-                continue
-            # Consume only the handshake frame, preserving any following data.
-            next_start = start + 12
-            if subcommand == 0xFF:
-                self.reset()
-            else:
-                self.AI_Uart_CMD(0x01, 0x01, subcommand)
-                if subcommand == 0x01:
-                    self._uart_rx = buf[next_start:]
-                    time.sleep_ms(100)
-                    return True
-            start = self._uart_find_header(next_start)
-        self._uart_rx = buf[start:]
-        return False
-
-    def send_to_zkb_init(self):
-        while True:
-            gc.collect()
-            time.sleep_ms(10)
-            if self._uart_handshake():
-                return
-
     def uart_handle(self):
         self._uart_read_pending()
         buf = self._uart_rx
@@ -303,6 +269,10 @@ class AICamera(object):
     def _process_uart_frame(self, cmd):
         if cmd[2] == 0x01 and cmd[3] == 0x01 and cmd[4] == 0xFC:
             mode, nonce = cmd[5], cmd[6]
+            if mode == 0:
+                # Mode 0 is reserved for checking protocol support.
+                self.AI_Uart_CMD(0x01, 0x01, 0xFD, [mode, 1, nonce])
+                return
             status = getattr(self, "_last_init_status", 0) if getattr(self, "_last_init_mode", None) == mode else 0
             if status != 1:
                 message = getattr(self, "_last_init_error", None) or "mode initialization failed"
@@ -386,7 +356,9 @@ class AICamera(object):
         CMD = cmd
         if(len(CMD)>0):
             if(CMD[2]==0x01):
-                if(CMD[3]==0x01 and CMD[4]==0x01):
+                if(CMD[3]==0x01 and CMD[4]==0x00):
+                    self.AI_Uart_CMD(0x01,0x01,0x00)
+                elif(CMD[3]==0x01 and CMD[4]==0x01):
                     self.AI_Uart_CMD(0x01,0x01,0x01)
                     time.sleep_ms(200)
                 elif(CMD[3]==0x01 and CMD[4]==0xFF):

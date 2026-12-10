@@ -1,0 +1,35 @@
+{
+  "version": "0.1.0",
+  "files": [
+    {
+      "address": 0,
+      "bin": "labplus.bin",
+      "sha256Prefix": true
+    },
+    {
+      "address": 13631488,
+      "bin": "fs.img",
+      "sha256Prefix": false
+    },
+    {
+      "address": 4194304,
+      "bin": "Noto_Sans_CJK_SC_Light16.bin",
+      "sha256Prefix": false
+    },
+    {
+      "address": 3145728,
+      "bin": "facedetect.kmodel",
+      "sha256Prefix": false
+    },
+    {
+      "address": 6291456,
+      "bin": "mnist.kmodel",
+      "sha256Prefix": false
+    },
+    {
+      "address": 6553600,
+      "bin": "20class.kmodel",
+      "sha256Prefix": false
+    }
+  ]
+}

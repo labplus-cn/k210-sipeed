@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build a KFlash package for an Owl-family firmware release."""
+"""Build and package Labplus K210 firmware, models and filesystem images."""
 
 import argparse
 from datetime import date
@@ -22,7 +22,10 @@ BOARDS = {
     "owl_gansu": "owl_gansu",
     "owl_box": "owl_2024_box",
     "owl_dog": "owl_dog",
+    "classroom_kit": "classroom_kit",
 }
+CLASSROOM_MANIFEST = PROJECT / "release" / "labplus_classroom_kit_manifest.json"
+CLASSROOM_FS_IMAGE = PROJECT / "release" / "source_packages" / "maixpy_classroom" / "fs.img"
 MODEL_ADDR = 0x300000
 FLASH_END = 0x1000000
 # KFlash adds a 5-byte boot header and a 32-byte SHA-256 digest.
@@ -64,7 +67,142 @@ def make_spiffs(executable, source, image, config):
     ], check=True)
 
 
+def read_spiffs_config(board):
+    config_path = PROJECT / f"config_board_labplus_{BOARDS[board]}.mk"
+    config_text = config_path.read_text(encoding="utf-8")
+    config = dict(re.findall(r"^CONFIG_SPIFFS_(\w+)=(\S+)", config_text, re.M))
+    required = ("SIZE", "START_ADDR", "LOGICAL_BLOCK_SIZE", "LOGICAL_PAGE_SIZE")
+    missing = [key for key in required if key not in config]
+    if missing:
+        raise ValueError(f"Missing SPIFFS settings in {config_path}: {', '.join(missing)}")
+    return config_path, config
+
+
+def generate_spiffs(source, image, config_path, config, executable=None):
+    image.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(prefix=".labplus-spiffs-", dir=str(image.parent)) as directory:
+        staged = Path(directory) / image.name
+        if executable:
+            make_spiffs(executable, source, staged, config)
+        else:
+            generator = SPIFFS / "gen_spiffs_image.py"
+            paths = [generator, config_path, source, staged]
+            if os.name == "nt":
+                paths = [
+                    subprocess.check_output(
+                        ["wsl.exe", "--exec", "wslpath", "-a", str(path.resolve())],
+                        encoding="utf-8",
+                    ).strip()
+                    for path in paths
+                ]
+                command = ["wsl.exe", "--exec", "python3"]
+            else:
+                command = [sys.executable]
+            subprocess.run([*command, str(paths[0]), str(paths[1]),
+                            "--dir", str(paths[2]), "--out", str(paths[3])], check=True)
+
+        expected_size = int(config["SIZE"], 0)
+        if staged.stat().st_size != expected_size:
+            raise ValueError(f"SPIFFS image must be exactly 0x{expected_size:X} bytes")
+        os.replace(staged, image)
+
+
+def validate_partitions(partitions, flash_end=FLASH_END):
+    regions = []
+    for path, name, address, has_prefix in partitions:
+        size = path.stat().st_size
+        if size <= 0:
+            raise ValueError(f"Partition input is empty: {path}")
+        end = address + size + (BOOT_OVERHEAD if has_prefix else 0)
+        if address < 0 or end > flash_end:
+            raise ValueError(f"Partition {name} at 0x{address:X} exceeds K210 Flash")
+        regions.append((address, end, name))
+    regions.sort()
+    for previous, current in zip(regions, regions[1:]):
+        if current[0] < previous[1]:
+            raise ValueError(f"Flash partitions overlap: {previous[2]} and {current[2]}")
+
+
+def write_kfpkg(partitions, output):
+    validate_partitions(partitions)
+    names = [name for _, name, _, _ in partitions]
+    if len(names) != len(set(names)):
+        raise ValueError("KFPKG partition filenames must be unique")
+    if output.suffix.lower() != ".kfpkg":
+        raise ValueError("Output filename must end in .kfpkg")
+    if output.resolve() in {path.resolve() for path, _, _, _ in partitions}:
+        raise ValueError("Output path matches a partition input")
+
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(prefix=".labplus-package-", dir=str(output.parent)) as directory:
+        temporary_package = Path(directory) / output.name
+        manifest = {"version": "0.1.0", "files": []}
+        with ZipFile(temporary_package, "w", ZIP_DEFLATED) as archive:
+            for path, name, address, prefix in partitions:
+                archive.write(path, name)
+                manifest["files"].append({
+                    "address": address, "bin": name, "sha256Prefix": prefix,
+                })
+            archive.writestr("flash-list.json", json.dumps(manifest, indent=4) + "\n")
+        os.replace(temporary_package, output)
+
+
+def pack_classroom_kit(args):
+    if args.models:
+        raise ValueError("The classroom_kit manifest supplies individual model partitions; --models is not used")
+
+    manifest = json.loads(CLASSROOM_MANIFEST.read_text(encoding="utf-8"))
+    config_path, config = read_spiffs_config(args.board)
+    filesystem = manifest["filesystem"]
+    filesystem_address = int(filesystem["addr"], 0)
+    filesystem_size = int(config["SIZE"], 0)
+    if filesystem_address != int(config["START_ADDR"], 0):
+        raise ValueError("Classroom manifest and board config disagree on SPIFFS start address")
+    if filesystem_address + filesystem_size > FLASH_END:
+        raise ValueError("Classroom SPIFFS partition exceeds K210 Flash")
+
+    build_dir = PROJECT / "build" / args.board
+    firmware = args.firmware
+    if firmware is None:
+        firmware = build_dir / manifest["application"]
+    if not firmware.is_file():
+        raise ValueError(f"Firmware binary not found: {firmware}; compile first or use --build")
+
+    if args.spiffs:
+        image = args.spiffs
+    elif args.fs_dir:
+        image = build_dir / filesystem["image"]
+        if image.resolve() == firmware.resolve():
+            raise ValueError("SPIFFS image output matches the firmware input")
+        generate_spiffs(args.fs_dir, image, config_path, config, args.mkspiffs)
+    elif CLASSROOM_FS_IMAGE.is_file():
+        image = CLASSROOM_FS_IMAGE
+    else:
+        raise ValueError(
+            f"Classroom fs.img not found: {CLASSROOM_FS_IMAGE}; "
+            "use --spiffs or --fs-dir"
+        )
+
+    if image.stat().st_size != filesystem_size:
+        raise ValueError(f"SPIFFS image must be exactly 0x{filesystem_size:X} bytes")
+
+    partitions = [(firmware, Path(manifest["application"]).name, 0, True)]
+    for extra in manifest.get("extras", []):
+        path = PROJECT / extra["bin"]
+        if not path.is_file():
+            raise ValueError(f"Manifest partition file not found: {path}")
+        partitions.append((path, Path(extra["bin"]).name, int(extra["addr"], 0), False))
+    partitions.append((image, Path(filesystem["image"]).name,
+                       filesystem_address, False))
+
+    output = args.output or (build_dir / f"labplus_{args.board}_package-{date.today():%Y-%m-%d}.kfpkg")
+    write_kfpkg(partitions, output.resolve())
+
+
 def pack(args):
+    if args.board == "classroom_kit":
+        return pack_classroom_kit(args)
+
     config_path = PROJECT / f"config_board_labplus_{BOARDS[args.board]}.mk"
     config_text = config_path.read_text(encoding="utf-8")
     config = dict(re.findall(r"^CONFIG_SPIFFS_(\w+)=(\S+)", config_text, re.M))
@@ -88,7 +226,8 @@ def pack(args):
         raise ValueError("Output path matches an input file")
     if output.suffix.lower() != ".kfpkg":
         raise ValueError("Output filename must end in .kfpkg")
-    if not args.spiffs and args.fs_dir.resolve() in output.parents:
+    fs_dir = args.fs_dir or (PROJECT / "spiffs" / "fs")
+    if not args.spiffs and fs_dir.resolve() in output.parents:
         raise ValueError("Output must be outside the SPIFFS source directory")
     persistent_image = (PROJECT / "build" / args.board / "maixpy_spiffs.img").resolve()
     if not args.spiffs and persistent_image in [path.resolve() for path in inputs]:
@@ -100,22 +239,7 @@ def pack(args):
         image = args.spiffs
         if image is None:
             image = temp / "maixpy_spiffs.img"
-            if args.mkspiffs:
-                make_spiffs(args.mkspiffs, args.fs_dir, image, config)
-            else:
-                generator = SPIFFS / "gen_spiffs_image.py"
-                paths = [generator, config_path, args.fs_dir, image]
-                if os.name == "nt":
-                    paths = [
-                        subprocess.check_output(["wsl.exe", "--exec", "wslpath", "-a", str(path.resolve())],
-                                                encoding="utf-8").strip()
-                        for path in paths
-                    ]
-                    command = ["wsl.exe", "--exec", "python3"]
-                else:
-                    command = [sys.executable]
-                subprocess.run([*command, str(paths[0]), str(paths[1]),
-                                "--dir", str(paths[2]), "--out", str(paths[3])], check=True)
+            generate_spiffs(fs_dir, image, config_path, config, args.mkspiffs)
         if image.stat().st_size != spiffs_size:
             raise ValueError(f"SPIFFS image must be exactly 0x{spiffs_size:X} bytes")
 
@@ -125,14 +249,7 @@ def pack(args):
             (image, "maixpy_spiffs.img", spiffs_addr, False),
         ]
         temporary_package = temp / "firmware.kfpkg"
-        manifest = {"version": "0.1.0", "files": []}
-        with ZipFile(temporary_package, "w", ZIP_DEFLATED) as archive:
-            for path, name, address, prefix in partitions:
-                archive.write(path, name)
-                manifest["files"].append({
-                    "address": address, "bin": name, "sha256Prefix": prefix,
-                })
-            archive.writestr("flash-list.json", json.dumps(manifest, indent=4) + "\n")
+        write_kfpkg(partitions, temporary_package)
         if args.spiffs is None:
             persistent_image.parent.mkdir(parents=True, exist_ok=True)
             staged_image = None
@@ -153,10 +270,13 @@ def pack(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("-b", "--board", choices=BOARDS, required=True)
+    parser.add_argument("--build", action="store_true",
+                        help="compile the selected board before making the KFPKG")
     parser.add_argument("--firmware", type=Path, help="Firmware binary (defaults to the selected board's build directory)")
     parser.add_argument("--models", type=Path, help="Raw model image for 0x300000")
     source = parser.add_mutually_exclusive_group()
-    source.add_argument("--fs-dir", type=Path, default=PROJECT / "spiffs" / "fs")
+    source.add_argument("--fs-dir", type=Path,
+                        help="Regenerate the SPIFFS image from this source directory")
     source.add_argument("--spiffs", type=Path, help="Use a prebuilt SPIFFS image")
     parser.add_argument("--mkspiffs", type=Path, help="Use an existing mkspiffs executable")
     parser.add_argument("-o", "--output", type=Path)
@@ -165,12 +285,18 @@ def main():
     if args.firmware is None:
         args.firmware = board_build / "labplus.bin"
     if args.models is None:
-        if args.board != "owl_2024":
+        if args.board == "owl_2024":
+            args.models = PROJECT / "k210_model" / "labplus_owl_2024_models_0x300000.bin"
+        elif args.board != "classroom_kit":
             parser.error("--models is required for this board")
-        args.models = PROJECT / "k210_model" / "labplus_owl_2024_models_0x300000.bin"
     if args.output is None:
         args.output = board_build / f"labplus_{BOARDS[args.board]}_package-{date.today():%Y-%m-%d}.kfpkg"
     try:
+        if args.build:
+            if os.name == "nt":
+                raise ValueError("Run --build from Linux or WSL with the K210 toolchain activated")
+            subprocess.run([sys.executable, str(PROJECT / "make.py"),
+                            "-b", args.board, "build"], cwd=str(PROJECT), check=True)
         pack(args)
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"error: {error}\n")

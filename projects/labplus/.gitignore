@@ -3,3 +3,4 @@ build/*
 .config.mk
 .flash.conf.json
 *.kfpkg
+!release/source_packages/maixpy_classroom/maixpy_classroom.kfpkg
