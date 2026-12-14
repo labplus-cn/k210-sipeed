@@ -286,8 +286,10 @@ def main():
     if args.firmware is None:
         args.firmware = board_build / "labplus.bin"
     if args.models is None:
-        if args.board == "owl_2024":
+        if args.board in ("owl_2024", "owl_xcard"):
             args.models = PROJECT / "k210_model" / "labplus_owl_2024_models_0x300000.bin"
+        elif args.board == "owl_gansu":
+            args.models = PROJECT / "k210_model" / "owl_gansu" / "0x300000-c50000.bin"
         elif args.board != "classroom_kit":
             parser.error("--models is required for this board")
     if args.output is None:

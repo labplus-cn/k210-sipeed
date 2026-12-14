@@ -30,7 +30,7 @@
 | 南京实验箱 | `-b owl_box` | `labplus_owl_2024_box` |
 | 人工智能交互实验箱 | `-b classroom_kit` | `labplus_classroom_kit` |
 
-XCard 版型的硬件配置、启动引脚及屏幕设置基于甘肃版，功能代码参考 3.1 摄像头（`owl_2024`），使用独立的 `builtin_py/labplus_owl_xcard` 和 `build/owl_xcard/` 目录。RGB 灯命令当前会报告不支持。功能代码使用 3.1 版的模型地址；打包时需通过 `--models` 指定与这些地址匹配的模型分区镜像，甘肃版模型分区不可直接视为兼容。
+XCard 版型的硬件配置、启动引脚及屏幕设置基于甘肃版，功能代码参考 3.1 摄像头（`owl_2024`），使用独立的 `builtin_py/labplus_owl_xcard` 和 `build/owl_xcard/` 目录。RGB 灯命令当前会报告不支持。功能代码使用 3.1 版的模型地址，打包时默认使用 3.1 的模型镜像；甘肃版模型分区不可直接视为兼容。
 
 ### CNN 手写数字识别
 
@@ -64,6 +64,8 @@ while True:
 支持模式确认协议的固件在主控初始化命令后回复结果，主控只接受编号匹配的确认。旧固件兼容方式发送旧模式初始化命令后无法确认摄像头是否加载成功，`mode_init_confirmed` 为 `False`；应通过实际识别结果检查，CNN 数字模式需要配套新版固件。旧固件的具体模式、握手和切换能力依版本而异。确认协议使用 `01 01 FC` 查询和 `01 01 FD` 回复；摄像头在初始化失败、退出模式失败或识别处理抛出异常时可通过 `01 FB` 变长帧回传错误文本。
 
 2024 和 XCard 的新版摄像头固件将变长返回帧类型改为 `0x03`，末字节为前面所有帧字节之和的低 8 位。需配套更新 ESP32S3 的 `common/smartcamera_new.py` 和 `common/lib/k210_ai/public.py`；旧主控不能解析新版变长帧。新版主控仍接收旧摄像头的 `0x02` 变长帧，但旧帧没有内容校验。2024 和 XCard 超过单帧长度的二维码结果通过 `08 04` 分片传输，主控按顺序重组，支持最多 4096 字节 UTF-8 内容；丢片、乱序或校验失败不会返回不完整内容。这两个版型的图像处理未检测到直线时发送空结果，主控清除上一帧数据。甘肃 v1 保持原版摄像头协议和行为，不支持上述分片及无直线空结果回传。
+
+工厂模式 `factory_init()` 会等待摄像头的首个工厂状态帧，最多约 3 秒。`tf_status` 为 `1` 表示摄像头报告 SD 卡检测通过，`0` 表示检测未通过，`None` 表示尚未收到状态；超时时 `last_error` 为 `factory status timed out`。摄像头当前在进入工厂模式时检测一次 SD 卡并尝试写入 `/sd/_sd.txt`，该值不是热插拔实时状态。
 
 ## 从源码构建
 
@@ -193,21 +195,32 @@ python3 pack_firmware.py -b classroom_kit --fs-dir release/filesystem/classroom_
 
 默认从 `tools/spiffs/mkspiffs` 源码临时编译镜像工具，Windows 通过 WSL 执行，环境需具备 Python 3、make、GCC、G++ 和已初始化的嵌套 SPIFFS 子模块。也可用 `--mkspiffs` 指定采用 MaixPy SPIFFS 格式的现成可执行文件。脚本接受 `--firmware`、`--fs-dir` 和 `--output`，已有 SPIFFS 镜像时可用 `--spiffs` 指定。
 
-3.1 模型镜像由原来的 `0x300000_20241018.bin` 重命名而来。其他 Owl 板型通过 `--models` 显式指定对应的模型分区镜像，3.1 也可用该参数覆盖默认值。脚本检查分区重叠和 SPIFFS 镜像大小，主程序和模型镜像需与所选板型对应。打包命令生成文件，实际烧录由 KFlash 完成。
+3.1 模型镜像由原来的 `0x300000_20241018.bin` 重命名而来。3.1、XCard 和甘肃 v1 默认使用下表中的模型镜像，其他 Owl 板型通过 `--models` 显式指定；也可使用该参数覆盖默认值。脚本检查分区重叠和 SPIFFS 镜像大小，主程序和模型镜像需与所选板型对应。打包命令生成文件，实际烧录由 KFlash 完成。
 
 | 板型 | 项目内的组合模型镜像 |
 | --- | --- |
 | Owl（2.0） | [owl/0x300000.bin](k210_model/owl/0x300000.bin) |
 | Owl 2024（3.1） | [labplus_owl_2024_models_0x300000.bin](k210_model/labplus_owl_2024_models_0x300000.bin) |
+| Owl XCard | [labplus_owl_2024_models_0x300000.bin](k210_model/labplus_owl_2024_models_0x300000.bin) |
 | Owl Gansu（甘肃 v1） | [owl_gansu/0x300000-c50000.bin](k210_model/owl_gansu/0x300000-c50000.bin) |
 
 3.1 摄像头的 16 MiB Flash 地址、模型和字库的实际占用见 [3.1 摄像头 Flash 布局](k210_model/owl_2024_flash_layout.md)。
 
-`owl_gansu/0x300000.bin` 包含 SPIFFS 地址范围，三分区打包时使用上表中的 `0x300000-c50000.bin`。例如，在工程目录执行甘肃版打包命令。
+XCard 固件编译完成后，在工程目录打包：
+
+```sh
+python3 pack_firmware.py -b owl_xcard
+```
+
+默认使用 `build/owl_xcard/labplus.bin`，输出 `build/owl_xcard/labplus_owl_xcard_package-YYYY-MM-DD.kfpkg`。Linux 或 WSL 下可添加 `--build` 先编译固件。CNN 手写数字模型仍需按前文放在摄像头 SD 卡中。
+
+`owl_gansu/0x300000.bin` 包含 SPIFFS 地址范围，三分区打包时默认使用上表中的 `0x300000-c50000.bin`。在工程目录执行甘肃版打包命令：
 
 ```powershell
-py -3 .\pack_firmware.py -b owl_gansu --models .\k210_model\owl_gansu\0x300000-c50000.bin
+py -3 .\pack_firmware.py -b owl_gansu
 ```
+
+Linux 使用 `python3 pack_firmware.py -b owl_gansu`。如需编译后打包，可在 Linux 或 WSL 中添加 `--build`；也可通过 `--models`、`--spiffs` 或 `--fs-dir` 指定其他输入。
 
 ### 甘肃 v1 原始固件包与模型
 
