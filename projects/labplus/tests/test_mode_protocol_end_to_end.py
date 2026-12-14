@@ -141,7 +141,7 @@ class EndToEndProtocolTests(unittest.TestCase):
         self.assertTrue(host.wait_for_ai_init())
         self.assertTrue(host.connected)
 
-    def test_missing_protocol_reply_fails_before_any_model_command(self):
+    def test_legacy_handshake_fallback_and_cnn_rejection(self):
         host, device, tx, _, events = pair(BOARDS[0])
         device.reset = lambda: device.AI_Uart_CMD(1, 1, 0xFF)
         def ignore_capability_probe():
@@ -150,12 +150,18 @@ class EndToEndProtocolTests(unittest.TestCase):
             else:
                 device.uart_handle()
         tx.on_write = ignore_capability_probe
-        with self.assertRaisesRegex(RuntimeError, "mode confirmation protocol did not reply"):
-            host.wait_for_ai_init()
-        self.assertFalse(host.connected)
+        self.assertTrue(host.wait_for_ai_init())
+        self.assertTrue(host.connected)
+        self.assertFalse(host.mode_confirmation_supported)
         self.assertFalse(host.lock)
         self.assertEqual([frame[4] for frame in tx.frames], [0xFF, 0, 1, 0xFC, 0xFC, 0xFC])
         self.assertEqual(events, [])
+        with self.assertRaisesRegex(RuntimeError, 'CNN digit mode requires'):
+            host.cnn_mnist_init()
+        self.assertTrue(host.connected)
+        self.assertTrue(host.face_detect_init(1))
+        self.assertFalse(host.mode_init_confirmed)
+        self.assertEqual(events, ['load'])
 
     def assert_frames_valid(self, frames, header, size):
         for frame in frames:
