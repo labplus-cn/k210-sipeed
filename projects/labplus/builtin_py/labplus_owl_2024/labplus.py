@@ -12,6 +12,7 @@ from fpioa_manager import fm
 from self_learning_classifier import *
 from face_recognization import *
 from mnist import *
+from cnn_mnist import CNN_MNIST
 from yolo_detect import *
 from face_detect import *
 from speech_recognizition import speech_recognize
@@ -45,6 +46,7 @@ COLOR_STATISTICS_MODE=13 # 颜色的统计信息
 COLOR_EXTRACTO_MODE=14 # LAB颜色提取器
 APRILTAG_MODE=15
 KPU_YOLO_MODEL_MODE = 16 #自定义YOLO模型
+CNN_MNIST_MODE = 17
 VIDEO_MODE = 20
 FACTORY_MODE = 99
 
@@ -196,7 +198,7 @@ class AICamera(object):
         
     def AI_Uart_CMD_String(self,cmd=0x00, cmd_type=0x00, cmd_data=[0x00], str_len=0, str_buf=''):
         # check_sum = 0
-        CMD = [0xBB, 0xAA, 0x02, cmd, cmd_type]
+        CMD = [0xBB, 0xAA, 0x03, cmd, cmd_type]
         CMD.extend(cmd_data)
         for i in range(15-len(cmd_data)):
             CMD.append(0)
@@ -205,8 +207,41 @@ class AICamera(object):
         str_temp = bytes(str_buf, 'utf-8')
         str_len = len(str_temp)
 
-        CMD = bytes(CMD) + bytes([str_len]) + str_temp + bytes([0xAB])
+        CMD = bytes(CMD) + bytes([str_len]) + str_temp
+        CMD += bytes([sum(CMD) & 0xff])
         self.uart.write(CMD)   
+
+    def _send_qrcode_result(self, result_id, info):
+        legacy = str([result_id, info])
+        if len(legacy.encode('utf-8')) <= 255:
+            self.AI_Uart_CMD_String(cmd=0x08, cmd_type=0x03, str_buf=legacy)
+            return
+        payload = info.encode('utf-8')
+        if len(payload) > 4096:
+            self.AI_Uart_CMD(0x01, 0x08, 0x03, [0xff])
+            raise ValueError('QR result exceeds 4096 bytes')
+        sequence = (getattr(self, '_qr_sequence', 0) + 1) & 0xff
+        self._qr_sequence = sequence
+        total = (len(payload) + 199) // 200
+        result_id = 0xff if result_id is None else result_id
+        for index in range(total):
+            part = payload[index * 200:(index + 1) * 200]
+            checksum = (sequence + index + total + result_id + sum(part)) & 0xff
+            header = bytes([0xBB, 0xAA, 0x03, 0x08, 0x04,
+                            sequence, index, total, result_id, checksum] + [0] * 10)
+            frame = header + bytes([len(part)]) + part
+            self.uart.write(frame + bytes([sum(frame) & 0xff]))
+            if index + 1 < total:
+                time.sleep_ms(50)
+
+    def _send_color_statistics(self, result):
+        if result is None or result[-1] is None:
+            self.AI_Uart_CMD(0x01, 0x0d, 0x02, [0xff])
+            return
+        line = result[-1]
+        text = str([line[i] for i in range(8)])
+        self.AI_Uart_CMD_String(cmd=0x0d, cmd_type=0x02,
+                                cmd_data=list(result[:15]), str_buf=text)
         # self.print_x16(CMD)
         # print('='*5)
     
@@ -295,7 +330,7 @@ class AICamera(object):
                 mode = DEFAULT_MODE
             elif cmd[3] == 0x01 and cmd[4] == FACTORY_MODE and cmd[5] == 0x01:
                 mode = FACTORY_MODE
-            elif cmd[4] == 0x01 and cmd[3] in (MNIST_MODE, OBJECT_RECOGNIZATION_MODE, FACE_DETECTION_MODE,
+            elif cmd[4] == 0x01 and cmd[3] in (MNIST_MODE, CNN_MNIST_MODE, OBJECT_RECOGNIZATION_MODE, FACE_DETECTION_MODE,
                     FACE_RECOGNIZATION_MODE, SELF_LEARNING_CLASSIFIER_MODE, COLOE_MODE, QRCODE_MODE,
                     GUIDEPOST_MODE, TRACK_MODE, COLOR_STATISTICS_MODE, COLOR_EXTRACTO_MODE, APRILTAG_MODE):
                 mode = cmd[3]
@@ -395,6 +430,11 @@ class AICamera(object):
                     self.k210.mode = MNIST_MODE
                     self.mnist = MNIST(sensor=self.sensor,kpu=self.kpu,lcd=self.lcd)
                 elif(CMD[3]==MNIST_MODE and CMD[4]==0x02):
+                    self.k210.flag_mnist_recognize = 1
+                elif(CMD[3]==CNN_MNIST_MODE and CMD[4]==0x01):
+                    self.k210.mode = CNN_MNIST_MODE
+                    self.cnn_mnist = CNN_MNIST(sensor=self.sensor,kpu=self.kpu,lcd=self.lcd)
+                elif(CMD[3]==CNN_MNIST_MODE and CMD[4]==0x02):
                     self.k210.flag_mnist_recognize = 1
                 elif(CMD[3]==OBJECT_RECOGNIZATION_MODE and CMD[4]==0x01):
                     self.k210.mode = OBJECT_RECOGNIZATION_MODE
@@ -630,16 +670,21 @@ class AICamera(object):
                     if(self.k210.flag_color_statistics_recognize):
                         time.sleep_ms(10)
                         tmp =  self.color_statistics.recognize()
-                        if(tmp==None or tmp[-1]==None):
-                            # self.AI_Uart_CMD(0x01,0x0d,0x02,cmd_data=[0xff])
-                            # print('^'*3)
-                            pass
-                        else:
-                            data1,data2,data3,data4,data5,data6,data7,data8,data9,data10,data11,data12,data13,data14,data15,_line=tmp
-                            _cmd_data = [data1,data2,data3,data4,data5,data6,data7,data8,data9,data10,data11,data12,data13,data14,data15]
-                            _str = str([_line[0],_line[1],_line[2],_line[3],_line[4],_line[5],_line[6],_line[7]])
-                            self.AI_Uart_CMD_String(cmd=0x0d,cmd_type=0x02,cmd_data=_cmd_data,str_buf=_str)
+                        self._send_color_statistics(tmp)
                         # self.k210.flag_color_statistics_recognize = 0
+                elif(self.k210.mode==CNN_MNIST_MODE and self.cnn_mnist!=None):
+                    if self.k210.flag_mnist_recognize:
+                        try:
+                            digit, score = self.cnn_mnist.recognize()
+                        except Exception:
+                            self.cnn_mnist.candidate = None
+                            self.cnn_mnist.confirm_count = 0
+                            self.AI_Uart_CMD(0x01, CNN_MNIST_MODE, 0x02, [0xff])
+                            raise
+                        if digit is None:
+                            self.AI_Uart_CMD(0x01, CNN_MNIST_MODE, 0x02, [0xff])
+                        else:
+                            self.AI_Uart_CMD(0x01, CNN_MNIST_MODE, 0x02, [digit, score])
                 elif(self.k210.mode==MNIST_MODE and self.mnist!=None):
                     if(self.k210.flag_mnist_recognize):
                         time.sleep_ms(5)
@@ -736,8 +781,7 @@ class AICamera(object):
                             self.AI_Uart_CMD(0x01,0x08,0x03,cmd_data=[0xff])
                         else:
                             id,info = tmp
-                            _str = str([id,info])
-                            self.AI_Uart_CMD_String(cmd=0x08,cmd_type=0x03,str_buf=_str)
+                            self._send_qrcode_result(id, info)
                         # self.k210.flag_qrcode_recognize=0
                 elif(self.k210.mode==SPEECH_RECOGNIZATION_MODE and self.asr!=None):
                     if(self.k210.flag_asr_recognize):
@@ -839,6 +883,7 @@ class AICamera(object):
     
     _MODE_OBJECTS = {
         MNIST_MODE: "mnist",
+        CNN_MNIST_MODE: "cnn_mnist",
         OBJECT_RECOGNIZATION_MODE: "yolo_detect",
         FACE_DETECTION_MODE: "face_detect",
         FACE_RECOGNIZATION_MODE: "fac",
@@ -871,7 +916,7 @@ class AICamera(object):
                     release()
             except Exception as e:
                 print("[switcherMode] release", name, e)
-                if name in ("mnist", "yolo_detect", "face_detect", "fac", "slc",
+                if name in ("mnist", "cnn_mnist", "yolo_detect", "face_detect", "fac", "slc",
                             "guidepost", "kpu_model", "kpu_yolo_model"):
                     failed = True
         if failed:

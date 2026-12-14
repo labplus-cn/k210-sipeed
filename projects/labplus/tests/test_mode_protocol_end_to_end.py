@@ -196,10 +196,12 @@ class EndToEndProtocolTests(unittest.TestCase):
                 self.assert_frames_valid(tx.frames, b"\xaa\xbb", 14)
                 fixed = [frame for frame in rx.frames if frame[2] == 1]
                 self.assert_frames_valid(fixed, b"\xbb\xaa", 12)
-                error, = [frame for frame in rx.frames if frame[2] == 2]
-                self.assertEqual(error[:6], bytes((0xbb, 0xaa, 2, 1, 0xfb, 4)))
+                error, = [frame for frame in rx.frames if frame[2] in (2, 3)]
+                frame_type = 2 if board == "labplus_owl_gansu" else 3
+                self.assertEqual(error[:6], bytes((0xbb, 0xaa, frame_type, 1, 0xfb, 4)))
                 self.assertEqual(len(error), 22 + error[20])
-                self.assertEqual(error[21:], b"model failed\xab")
+                self.assertEqual(error[21:-1], b"model failed")
+                self.assertEqual(error[-1], 0xab if frame_type == 2 else sum(error[:-1]) & 0xff)
 
     def test_same_mode_retry_releases_and_reloads(self):
         for board in BOARDS:
