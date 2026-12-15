@@ -130,7 +130,7 @@ class Color(object):
             if blobs_roi:
                 for b in blobs_roi:
                     pixels = b.pixels()
-                    if pixels >= 2000 and pixels > best_pixels:
+                    if pixels >= 1000 and pixels > best_pixels:
                         best_pixels = pixels
                         id = i
             del blobs_roi
