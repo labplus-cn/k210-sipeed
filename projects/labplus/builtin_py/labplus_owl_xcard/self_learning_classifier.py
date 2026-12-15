@@ -6,12 +6,12 @@ import os
 from display import Draw_CJK_String
 
 class Self_learning_classifier(object):
-  def __init__(self, kpu=None, lcd=None, sensor=None, class_num=1, sample_num=5):
+  def __init__(self, kpu=None, lcd=None, sensor=None, class_num=1, sample_num=5, threshold=6):
     try:
         self.model_addr = 0x850000
         self.class_num = class_num
         self.sample_num = sample_num
-        self.threshold = 6
+        self.threshold = threshold
         self.sensor = sensor
         self.kpu = kpu
         self.lcd = lcd

@@ -462,7 +462,9 @@ class AICamera(object):
                 elif(CMD[3]==SELF_LEARNING_CLASSIFIER_MODE and CMD[4]==0x01):
                     self.k210.mode = SELF_LEARNING_CLASSIFIER_MODE
                     _choice=CMD[7];_class_num=CMD[5];_sample_num=CMD[6]
-                    self.slc=Self_learning_classifier(sensor=self.sensor, kpu=self.kpu, lcd=self.lcd, class_num=_class_num, sample_num=_sample_num)
+                    # Older hosts leave the marker empty and retain the historical threshold.
+                    _threshold = CMD[8] / 10 if CMD[9] == 0xA5 else 6
+                    self.slc=Self_learning_classifier(sensor=self.sensor, kpu=self.kpu, lcd=self.lcd, class_num=_class_num, sample_num=_sample_num, threshold=_threshold)
                 elif(CMD[3]==SELF_LEARNING_CLASSIFIER_MODE and CMD[4]==0x02):
                     if(self.slc!=None):
                         self.slc.flag_add_class = 1

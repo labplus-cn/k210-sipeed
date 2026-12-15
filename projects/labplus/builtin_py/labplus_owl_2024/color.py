@@ -109,7 +109,6 @@ class Color(object):
                 if self.index >= num-1:
                     # print(self.threshold_list)
                     del img
-                    # break
                     self.index = -1
                     self.flag_add = 0
                     gc.collect()

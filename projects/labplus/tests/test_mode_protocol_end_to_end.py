@@ -45,7 +45,8 @@ class Endpoint:
 
 
 def host_driver():
-    clock = SimpleNamespace(sleep=lambda _: None, sleep_ms=lambda _: None)
+    clock = SimpleNamespace(sleep=lambda _: None, sleep_ms=lambda _: None,
+                            ticks_ms=lambda: 0, ticks_diff=lambda a, b: a - b)
     env = {"gc": gc, "time": clock, "Pin": SimpleNamespace(P15=15, P16=16),
            "_thread": SimpleNamespace(allocate_lock=threading.Lock)}
     public_tree = ast.parse(PUBLIC.read_text(encoding="utf-8"))
@@ -58,7 +59,7 @@ def host_driver():
     for node in ast.parse(DRIVER.read_text(encoding="utf-8")).body:
         if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name):
             name = node.targets[0].id
-            if name.endswith("_RETRIES"):
+            if name.endswith("_RETRIES") or name == "RESULT_TIMEOUT_MS":
                 env[name] = ast.literal_eval(node.value)
         if ((isinstance(node, ast.ClassDef) and node.name in ("_CameraUART", "_ModeUART"))
                 or (isinstance(node, ast.FunctionDef) and node.name == "_control_operation")):
