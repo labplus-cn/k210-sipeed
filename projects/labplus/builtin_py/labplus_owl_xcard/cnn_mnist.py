@@ -18,13 +18,14 @@ class CNN_MNIST:
             self.task = kpu.load(self.MODEL_PATH)
             if not kpu.set_outputs(self.task, 0, 1, 1, 10):
                 raise ValueError('CNN MNIST output shape invalid')
-            sensor.reset(choice=1)
+            sensor.reset(freq=24000000)
             sensor.set_pixformat(sensor.RGB565)
             sensor.set_framesize(sensor.QVGA)
             sensor.set_windowing((224, 224))
             sensor.set_vflip(1)
             sensor.set_hmirror(1)
-            sensor.skip_frames(time=500)
+            sensor.run(1)
+            sensor.skip_frames(30)
         except Exception:
             try:
                 self.__del__()
