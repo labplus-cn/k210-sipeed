@@ -297,11 +297,11 @@ class Color_Extractor(object):
             self.lcd.display(self.img)
             return str(self.color_l),str(self.color_a),str(self.color_b)
             gc.collect()
-        except Exception as e:
+        except Exception:
             self.color_l=None
             self.color_a=None
             self.color_b=None
-            return self.color_l,self.color_a,self.color_b
+            raise
         
     def __del__(self):
         del self.img

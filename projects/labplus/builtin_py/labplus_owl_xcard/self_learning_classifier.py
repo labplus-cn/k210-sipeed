@@ -103,11 +103,7 @@ class Self_learning_classifier(object):
     Draw_CJK_String('识别中...', 40, 5, self.img, color=(0, 255, 0))
     res_index = None
     min_dist = None
-    try:
-        res_index, min_dist = self.classifier.predict(self.img)
-    except Exception as e:
-        print("err:", e)
-        return res_index,min_dist
+    res_index, min_dist = self.classifier.predict(self.img)
     if res_index >= 0 and min_dist <= self.threshold :
         
       if(min_dist <= self.threshold):

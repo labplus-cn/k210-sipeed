@@ -296,6 +296,9 @@ class AICamera(object):
             try:
                 self._process_uart_frame(buf[start:end])
             except Exception as e:
+                # Exit errors already have an immediate reply in _process_uart_frame.
+                if not (buf[start + 2] == 0x01 and buf[start + 3] == 0x01 and buf[start + 4] == 0xFE):
+                    self._send_runtime_uart_error(getattr(self.k210, "mode", DEFAULT_MODE), e)
                 print("[uart_handle]", e)
             start = self._uart_find_header(end)
         self._uart_rx = buf[start:]
@@ -377,10 +380,10 @@ class AICamera(object):
             print("[UART error report]", e)
 
     def _send_runtime_uart_error(self, mode, message):
-        text = str(message)
+        text = str(message) or type(message).__name__
         now = time.ticks_ms()
         previous = getattr(self, "_last_runtime_uart_error", None)
-        if previous is not None and time.ticks_diff(now, previous[1]) < 1000:
+        if previous is not None and previous[0] == (mode, text) and time.ticks_diff(now, previous[1]) < 1000:
             return False
         self._last_runtime_uart_error = ((mode, text), now)
         self._send_uart_error(mode, 0, text)
@@ -873,9 +876,12 @@ class AICamera(object):
                 if self._send_runtime_uart_error(getattr(self.k210, "mode", DEFAULT_MODE), e):
                     print(s)
                     print("==222==")
-                    lcd.draw_string(0,180, s, lcd.WHITE, lcd.BLUE)
-                    if(len(s)>30):
-                        lcd.draw_string(0,220, s[31:-1], lcd.WHITE, lcd.BLUE)
+                    try:
+                        lcd.draw_string(0,180, s, lcd.WHITE, lcd.BLUE)
+                        if(len(s)>30):
+                            lcd.draw_string(0,220, s[31:-1], lcd.WHITE, lcd.BLUE)
+                    except Exception as display_error:
+                        print("[error display]", display_error)
 
     def reset(self):
         self.AI_Uart_CMD(0x01,0x01,0xFF)

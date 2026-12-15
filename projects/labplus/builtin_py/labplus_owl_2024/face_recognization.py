@@ -61,11 +61,7 @@ class Face_recognization(object):
             time.sleep_ms(20)
             img = self.sensor.snapshot()
             self.clock.tick()
-            try:
-                code = self.kpu.run_yolo2(self.task_fd, img)
-            except Exception as e:
-                self.lcd.draw_string(0, 30, '3:'+str(e), self.lcd.WHITE, self.lcd.BLUE)
-                time.sleep(5)
+            code = self.kpu.run_yolo2(self.task_fd, img)
             Draw_CJK_String('按A键添加人脸数据', 40, 5, img, color=(0, 255, 0))
             
             if code:
@@ -125,11 +121,7 @@ class Face_recognization(object):
         self.flag_add = 1
         img = self.sensor.snapshot()
         self.clock.tick()
-        try:
-            code = self.kpu.run_yolo2(self.task_fd, img)
-        except Exception as e:
-            self.lcd.draw_string(0, 30, '3:'+str(e), self.lcd.WHITE, self.lcd.BLUE)
-            time.sleep(5)
+        code = self.kpu.run_yolo2(self.task_fd, img)
         Draw_CJK_String('按A键添加人脸数据', 40, 5, img, color=(0, 255, 0))
         
         if code:
@@ -202,11 +194,7 @@ class Face_recognization(object):
                 a = face_cut_128.pix_to_ai()
                 # a = img.draw_image(face_cut_128, (0,0))
                 # 2、Landmark for face 5 points
-                try:
-                    fmap = self.kpu.forward(self.task_ld, face_cut_128)
-                except Exception as e:
-                    self.lcd.draw_string(0, 50, '5:'+str(e), self.lcd.WHITE, self.lcd.BLUE)
-                    time.sleep(5)
+                fmap = self.kpu.forward(self.task_ld, face_cut_128)
                 plist = fmap[:]
                 le = (i.x() + int(plist[0] * i.w() - 10), i.y() + int(plist[1] * i.h()))
                 re = (i.x() + int(plist[2] * i.w()), i.y() + int(plist[3] * i.h()))

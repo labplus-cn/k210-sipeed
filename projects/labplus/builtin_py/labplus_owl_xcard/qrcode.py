@@ -175,8 +175,8 @@ class Apriltag(object):
             else:
                 self.lcd.display(self.img)
                 return (None,None)
-        except Exception as e:
-            return (None,None)
+        except Exception:
+            raise
         
     def __del__(self):
         del self.img

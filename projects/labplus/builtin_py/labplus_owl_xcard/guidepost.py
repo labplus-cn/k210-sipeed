@@ -29,12 +29,7 @@ class Guidepost(object):
         # self.kpu.memtest()
         # print('==Guidepost==')
         self.img = self.sensor.snapshot()
-        try:
-            fmap = self.kpu.forward(self.task, self.img)
-        except Exception as e:
-            print(e)
-            print('==Guidepost Error==')
-            return None, None
+        fmap = self.kpu.forward(self.task, self.img)
         plist=fmap[:]
         pmax=max(plist)
         max_index=plist.index(pmax)

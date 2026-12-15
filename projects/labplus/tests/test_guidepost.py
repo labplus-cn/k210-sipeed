@@ -11,8 +11,8 @@ PROJECT = Path(__file__).resolve().parents[1]
 
 
 class GuidepostTests(unittest.TestCase):
-    def test_inference_exception_returns_empty_result(self):
-        for board in ("labplus_owl_2024", "labplus_owl_gansu"):
+    def test_inference_exception_is_reported_on_updated_boards(self):
+        for board in ("labplus_owl_2024", "labplus_owl_xcard", "labplus_owl_gansu"):
             with self.subTest(board=board):
                 path = PROJECT / "builtin_py" / board / "guidepost.py"
                 tree = ast.parse(path.read_text(encoding="utf-8"))
@@ -28,7 +28,11 @@ class GuidepostTests(unittest.TestCase):
                 instance.kpu = SimpleNamespace(forward=fail, memtest=lambda: None,
                                                deinit=lambda task: None)
                 instance.task = object()
-                self.assertEqual(instance.recognize(), (None, None))
+                if board == "labplus_owl_gansu":
+                    self.assertEqual(instance.recognize(), (None, None))
+                else:
+                    with self.assertRaisesRegex(RuntimeError, "inference failed"):
+                        instance.recognize()
 
 
 if __name__ == "__main__":

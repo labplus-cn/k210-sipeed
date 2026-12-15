@@ -106,10 +106,8 @@ class KPU_YOLO_KMODEL(object):
             else:
                 self.lcd.display(img)
                 return None,None
-        except Exception as e:
-            print(e)
-            return None,None
-            # raise e
+        except Exception:
+            raise
 
     def __del__(self):
         task = getattr(self, "task", None)
