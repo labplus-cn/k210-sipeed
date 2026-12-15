@@ -22,8 +22,8 @@ class CNN_MNIST:
             sensor.set_pixformat(sensor.RGB565)
             sensor.set_framesize(sensor.QVGA)
             sensor.set_windowing((224, 224))
-            sensor.set_vflip(1)
-            sensor.set_hmirror(1)
+            sensor.set_vflip(0)
+            sensor.set_hmirror(0)
             sensor.run(1)
             sensor.skip_frames(30)
         except Exception:
