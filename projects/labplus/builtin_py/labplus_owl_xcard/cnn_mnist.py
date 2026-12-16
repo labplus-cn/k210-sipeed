@@ -7,7 +7,7 @@ class CNN_MNIST:
     ROI = (40, 40, 144, 144)
     MIN_CONTRAST = 100
     MIN_CONFIDENCE = 0.98
-    CONFIRM_FRAMES = 10
+    CONFIRM_FRAMES = 5
 
     def __init__(self, sensor, kpu, lcd):
         self.sensor, self.kpu, self.lcd = sensor, kpu, lcd
