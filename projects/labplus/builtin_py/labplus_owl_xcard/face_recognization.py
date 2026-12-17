@@ -62,7 +62,7 @@ class Face_recognization(object):
             img = self.sensor.snapshot()
             self.clock.tick()
             code = self.kpu.run_yolo2(self.task_fd, img)
-            Draw_CJK_String('按S2键添加人脸数据', 40, 5, img, color=(0, 255, 0))
+            Draw_CJK_String('按S1键添加人脸数据', 40, 5, img, color=(0, 255, 0))
             
             if code:
                 for i in code:
@@ -122,7 +122,7 @@ class Face_recognization(object):
         img = self.sensor.snapshot()
         self.clock.tick()
         code = self.kpu.run_yolo2(self.task_fd, img)
-        Draw_CJK_String('按S2键添加人脸数据', 40, 5, img, color=(0, 255, 0))
+        Draw_CJK_String('按S1键添加人脸数据', 40, 5, img, color=(0, 255, 0))
         
         if code:
             for i in code:

@@ -94,7 +94,7 @@ class Color(object):
         statistics = color.get_statistics()
         LAB = (statistics.l_min(),statistics.l_max(),statistics.a_min(),statistics.a_max(),statistics.b_min(),statistics.b_max())
 
-        Draw_CJK_String('按S2键录入中心框颜色', 40, 5, img, color=(0, 128, 0))
+        Draw_CJK_String('按S1键录入中心框颜色', 40, 5, img, color=(0, 128, 0))
         # Draw_CJK_String('', 5, 20, img, color=(0, 128, 0))
         if self.key.value() == 0:
             time.sleep_ms(30)

@@ -999,7 +999,7 @@ class AICamera(object):
         while True:
             time.sleep_ms(20)
             img = self.sensor.snapshot()
-            Draw_CJK_String('按S2键开始录制', 40, 5, img, color=(0, 255, 0))
+            Draw_CJK_String('按S1键开始录制', 40, 5, img, color=(0, 255, 0))
             self.lcd.display(img)
             if key.value() == 0:
                 time.sleep_ms(30)

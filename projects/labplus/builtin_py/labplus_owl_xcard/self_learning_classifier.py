@@ -54,7 +54,7 @@ class Self_learning_classifier(object):
     self.flag_add_sample = 0
     # while True:
     self.img = self.sensor.snapshot()
-    Draw_CJK_String('按S2键按顺序添加分类图片', 40, 5, self.img, color=(0, 255, 0))
+    Draw_CJK_String('按S1键按顺序添加分类图片', 40, 5, self.img, color=(0, 255, 0))
     if self.key.value() == 0:
         time.sleep_ms(30)
         if self.key.value() == 0:
@@ -76,7 +76,7 @@ class Self_learning_classifier(object):
     self.flag_add_sample = 1
     # while True:
     self.img = self.sensor.snapshot()
-    Draw_CJK_String('按S1键添加训练集图片', 40, 5, self.img, color=(0, 0, 200))
+    Draw_CJK_String('按S2键添加训练集图片', 40, 5, self.img, color=(0, 0, 200))
     if self.key_b.value() == 0:
         time.sleep_ms(30)
         if self.key_b.value() == 0:
