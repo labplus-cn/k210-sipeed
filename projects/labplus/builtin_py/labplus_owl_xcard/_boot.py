@@ -39,9 +39,8 @@ start = utime.ticks_ms()
 while True:
     if utime.ticks_ms() - start > 200:
         break
-    if s1.value() == 0: # 等待按键按下
-        # print("s1")
-        # d.value(1)
+    if s2.value() == 0: # 等待按键按下
+        print('# 进入下载模式')
         d.value(0)
         clear.value(1)
         utime.sleep_ms(2)
