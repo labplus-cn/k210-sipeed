@@ -4,7 +4,7 @@ import math
 
 class CNN_MNIST:
     MODEL_PATH = '/sd/uint8_mnist_cnn_model.kmodel'
-    ROI = (40, 40, 144, 144)
+    ROI = (88, 48, 144, 144)
     MIN_CONTRAST = 100
     MIN_CONFIDENCE = 0.98
     CONFIRM_FRAMES = 5
@@ -21,7 +21,7 @@ class CNN_MNIST:
             sensor.reset(freq=24000000)
             sensor.set_pixformat(sensor.RGB565)
             sensor.set_framesize(sensor.QVGA)
-            sensor.set_windowing((224, 224))
+            sensor.set_windowing((320, 240))
             sensor.set_vflip(0)
             sensor.set_hmirror(0)
             sensor.run(1)
