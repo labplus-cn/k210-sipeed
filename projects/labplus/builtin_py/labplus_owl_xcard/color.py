@@ -20,7 +20,7 @@ class Color(object):
         self.color_file_exits = 0
         self.threshold_margin = DEFAULT_THRESHOLD_MARGIN
 
-        fm.register(12, fm.fpioa.GPIOHS0, force=True)
+        fm.register(13, fm.fpioa.GPIOHS0, force=True)
         self.key = GPIO(GPIO.GPIOHS0, GPIO.PULL_UP)
 
         self.change_camera()
@@ -94,7 +94,7 @@ class Color(object):
         statistics = color.get_statistics()
         LAB = (statistics.l_min(),statistics.l_max(),statistics.a_min(),statistics.a_max(),statistics.b_min(),statistics.b_max())
 
-        Draw_CJK_String('按A键按顺序添加需识别颜色,颜色区域在中心框', 40, 5, img, color=(0, 128, 0))
+        Draw_CJK_String('按S2键录入中心框颜色', 40, 5, img, color=(0, 128, 0))
         # Draw_CJK_String('', 5, 20, img, color=(0, 128, 0))
         if self.key.value() == 0:
             time.sleep_ms(30)

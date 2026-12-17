@@ -14,7 +14,7 @@ class QRCode(object):
         self.init_data()
         self.load_data()
 
-        fm.register(12, fm.fpioa.GPIOHS0, force=True)
+        fm.register(13, fm.fpioa.GPIOHS0, force=True)
         self.key = GPIO(GPIO.GPIOHS0, GPIO.PULL_UP)
 
         self.change_camera()
@@ -30,11 +30,11 @@ class QRCode(object):
         # while True:add_face
         img = self.sensor.snapshot()
         res = img.find_qrcodes()
-        Draw_CJK_String('按A键添加二维码数据id:', 40, 5, img, color=(0, 128, 0))
+        Draw_CJK_String('按S2键添加二维码数据id:', 40, 5, img, color=(0, 128, 0))
         if len(res)>0:
             gc.collect()
             img.draw_rectangle(res[0].rect(), color=(0,255,0))
-            Draw_CJK_String('按A键添加二维码数据id:{0}'.format(self.index+1), 40, 5, img, color=(0, 128, 0))
+            Draw_CJK_String('按S2键添加二维码数据id:{0}'.format(self.index+1), 40, 5, img, color=(0, 128, 0))
             Draw_CJK_String('二维码数据：{0}'.format(res[0].payload()), 40, 18, img, color=(0, 128, 0))
             if self.key.value() == 0:
                 time.sleep_ms(30)

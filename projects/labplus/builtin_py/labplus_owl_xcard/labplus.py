@@ -126,8 +126,8 @@ class AICamera(object):
         self.change_camera()
 
         # button
-        self.btn_A = button(12,False)
-        self.btn_B = button(13,False)
+        self.btn_A = button(13,False)
+        self.btn_B = button(12,False)
         self.btn_A_status = 0
         self.btn_B_status = 0
         time.sleep(0.1)
@@ -993,13 +993,13 @@ class AICamera(object):
 
         v = video.open(path, audio=False, record=True, interval=interval, quality=quality, width=width, height=height)
 
-        fm.register(12, fm.fpioa.GPIOHS0, force=True)
+        fm.register(13, fm.fpioa.GPIOHS0, force=True)
         key = GPIO(GPIO.GPIOHS0, GPIO.PULL_UP)
  
         while True:
             time.sleep_ms(20)
             img = self.sensor.snapshot()
-            Draw_CJK_String('按A键开始录制', 40, 5, img, color=(0, 255, 0))
+            Draw_CJK_String('按S2键开始录制', 40, 5, img, color=(0, 255, 0))
             self.lcd.display(img)
             if key.value() == 0:
                 time.sleep_ms(30)
