@@ -19,11 +19,8 @@ def find_max(smart_camera_blobs_ret):
     return max_blob
 
 
-import image
 import time
-from Maix import FPIOA, GPIO
 import gc
-from fpioa_manager import fm
 # from display import Draw_CJK_String
 
 

@@ -1,5 +1,5 @@
 from fpioa_manager import *
-import os, Maix, gc, time
+import gc, time
 
 class MNIST(object):
     def __init__(self, sensor, lcd, kpu):

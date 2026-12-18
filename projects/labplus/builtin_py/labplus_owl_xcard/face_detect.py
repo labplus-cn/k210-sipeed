@@ -1,5 +1,4 @@
 import time
-import gc
 
 class FACE_DETECT(object):
     def __init__(self,sensor,kpu,lcd):

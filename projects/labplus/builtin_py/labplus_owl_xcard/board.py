@@ -1,7 +1,6 @@
 from fpioa_manager import fm
 from Maix import GPIO
 from machine import Timer
-import time
 import uerrno
 from modules import ws2812
 
@@ -174,7 +173,7 @@ class button:
         if button._timer_inited == False:
             self.tim = button.timer_init(Timer.TIMER1)
             if self.tim == None:
-                raise OSError(uerrono.ENODEV)
+                raise OSError(uerrno.ENODEV)
         
         # self.GPIO.irq(gpio_irq, GPIO.IRQ_RISING)
         # self.GPIO.irq(gpio_irq, GPIO.IRQ_FALLING)

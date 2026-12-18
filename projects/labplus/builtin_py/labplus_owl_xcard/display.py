@@ -1,4 +1,3 @@
-import image
 import flash
 import ustruct
 

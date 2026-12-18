@@ -3,7 +3,6 @@ import utime
 from Maix import GPIO
 from fpioa_manager import fm
 # import lcd,image
-from machine import UART
 
 sys.path.append('')
 sys.path.append('.')

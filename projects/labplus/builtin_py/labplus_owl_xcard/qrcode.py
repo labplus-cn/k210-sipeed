@@ -1,6 +1,6 @@
 import image
 import time
-from Maix import FPIOA, GPIO
+from Maix import GPIO
 import gc
 from fpioa_manager import fm
 from display import Draw_CJK_String

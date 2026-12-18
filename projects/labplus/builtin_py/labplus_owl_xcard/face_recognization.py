@@ -3,11 +3,10 @@ import image
 # import lcd
 # import KPU as kpu
 import time
-from Maix import FPIOA, GPIO
+from Maix import GPIO
 import gc
 from fpioa_manager import fm
 from display import Draw_CJK_String
-import _thread
 
 class Face_recognization(object):
     def __init__(self, sensor=None, kpu=None, lcd=None, task_fd=0x300000, task_ld=0x380000, task_fe=0x3d0000, face_num=1, accuracy=80):

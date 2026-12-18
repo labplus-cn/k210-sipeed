@@ -1,10 +1,10 @@
 import time
 import machine
 from machine import UART
-from Maix import GPIO, FPIOA, utils
+from Maix import GPIO, utils
 import KPU as kpu
 import sensor, lcd, image
-from board import button, LED, RGB
+from board import button, LED
 from display import *
 # from modules import ws2812
 import gc
@@ -15,7 +15,6 @@ from mnist import *
 from cnn_mnist import CNN_MNIST
 from yolo_detect import *
 from face_detect import *
-from speech_recognizition import speech_recognize
 from color import *
 from qrcode import *
 from guidepost import *
@@ -38,7 +37,6 @@ FACE_RECOGNIZATION_MODE = 5
 SELF_LEARNING_CLASSIFIER_MODE = 6 #
 COLOE_MODE = 7
 QRCODE_MODE = 8
-SPEECH_RECOGNIZATION_MODE = 9
 GUIDEPOST_MODE = 10 #清华教材交通标志识别
 KPU_MODEL_MODE = 11 #自定义模型
 TRACK_MODE= 12 #色块识别
@@ -62,7 +60,6 @@ class AICamera(object):
             self.flag_fac_recognize = 0
             self.flag_yolo_recognize = 0
             self.flag_face_detection = 0
-            self.flag_asr_recognize = 0
             self.flag_slc_recognize = 0
             self.flag_slc_add = 0
             self.slc_mode_name = ''
@@ -139,7 +136,6 @@ class AICamera(object):
         # k210 flag
         self.k210 = self.K210()
         self.slc = None
-        self.asr = None
         self.yolo_detect = None
         self.face_detect = None
         self.fac= None
@@ -475,12 +471,6 @@ class AICamera(object):
                     if(self.slc!=None):
                         if(self.slc.flag_add_class==0 and self.slc.flag_add_sample==0 and self.slc.flag_train==0 and self.k210.flag_slc_mode_load==0):
                             self.k210.flag_slc_recognize = 1
-                # elif(CMD[3]==SPEECH_RECOGNIZATION_MODE and CMD[4]==0x01):
-                #     self.k210.mode = SPEECH_RECOGNIZATION_MODE
-                #     self.asr = speech_recognize()
-                #     time.sleep(0.1)
-                # elif(CMD[3]==SPEECH_RECOGNIZATION_MODE and CMD[4]==0x03):
-                #     self.k210.flag_asr_recognize=1
                 elif(CMD[3]==COLOE_MODE and CMD[4]==0x01):
                     self.k210.mode = COLOE_MODE
                     self.color = Color(sensor=self.sensor,lcd=self.lcd)
@@ -552,17 +542,7 @@ class AICamera(object):
                 elif(CMD[3]==KPU_YOLO_MODEL_MODE and CMD[4]==0x03):
                     self.k210.flag_kpu_yolol_recognize = 1                                       
             elif(CMD[2]==0x02):
-                if(CMD[3]==SPEECH_RECOGNIZATION_MODE and CMD[4]==0x02):
-                    time.sleep(0.1)
-                    _config ={}
-                    str_temp = bytes(CMD[9:-1])
-                    print(str_temp)
-                    str_config = str(str_temp.decode('UTF-8','ignore')).split(',')
-                    for i in range(len(str_config)):
-                        _config[str_config[i]]=[0.15,i]
-                    print(_config)
-                    self.asr.config(_config)
-                elif(CMD[3]==SELF_LEARNING_CLASSIFIER_MODE and CMD[4]==0x04):
+                if(CMD[3]==SELF_LEARNING_CLASSIFIER_MODE and CMD[4]==0x04):
                     str_temp = bytes(CMD[9:-1])
                     mode_name = str(str_temp.decode('UTF-8','ignore'))
                     self.k210.slc_mode_name = mode_name
@@ -787,17 +767,6 @@ class AICamera(object):
                             id,info = tmp
                             self._send_qrcode_result(id, info)
                         # self.k210.flag_qrcode_recognize=0
-                elif(self.k210.mode==SPEECH_RECOGNIZATION_MODE and self.asr!=None):
-                    if(self.k210.flag_asr_recognize):
-                        time.sleep_ms(20)
-                        _id = self.asr.recognize()
-                        if(_id==None):
-                             self.AI_Uart_CMD(0x01,0x09,0x03,cmd_data=[0xff])
-                        else:
-                            lcd.draw_string(0,0, 'asr:'+str(_id), lcd.WHITE, lcd.BLUE)
-                            print( 'asr:'+str(_id))
-                            self.AI_Uart_CMD(0x01,0x09,0x03,cmd_data=[int(_id)])
-                        # self.k210.flag_asr_recognize=0
                 elif(self.k210.mode==GUIDEPOST_MODE and self.guidepost!=None):
                     if(self.k210.flag_guidepost_recognize):
                         tmp = self.guidepost.recognize()
@@ -897,7 +866,6 @@ class AICamera(object):
         SELF_LEARNING_CLASSIFIER_MODE: "slc",
         COLOE_MODE: "color",
         QRCODE_MODE: "qrcode",
-        SPEECH_RECOGNIZATION_MODE: "asr",
         GUIDEPOST_MODE: "guidepost",
         KPU_MODEL_MODE: "kpu_model",
         TRACK_MODE: "track",
