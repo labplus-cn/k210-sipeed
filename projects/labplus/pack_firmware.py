@@ -29,6 +29,11 @@ CLASSROOM_MANIFEST = PROJECT / "release" / "labplus_classroom_kit_manifest.json"
 CLASSROOM_FS_IMAGE = PROJECT / "release" / "source_packages" / "maixpy_classroom" / "fs.img"
 MODEL_ADDR = 0x300000
 FLASH_END = 0x1000000
+XCARD_SONGTI_ADDR = 0x645000
+XCARD_SONGTI_SIZE = 0x200000
+SONGTI_RESOURCE = PROJECT / "k210_model" / "0x645000_songti.Dzk"
+XCARD_TARGET_MODEL_ADDR = 0xC50000
+XCARD_TARGET_RESOURCE = PROJECT / "k210_model" / "0xc50000_qingjiao3.kmodel"
 # KFlash adds a 5-byte boot header and a 32-byte SHA-256 digest.
 BOOT_OVERHEAD = 37
 
@@ -122,6 +127,30 @@ def validate_partitions(partitions, flash_end=FLASH_END):
     for previous, current in zip(regions, regions[1:]):
         if current[0] < previous[1]:
             raise ValueError(f"Flash partitions overlap: {previous[2]} and {current[2]}")
+
+
+def prepare_xcard_models(source, destination):
+    """Clear the unused XCard font while preserving active Flash models."""
+    offset = XCARD_SONGTI_ADDR - MODEL_ADDR
+    font = SONGTI_RESOURCE.read_bytes()
+    if len(font) != XCARD_SONGTI_SIZE:
+        raise ValueError("Unexpected Songti font size; cannot prepare XCard model image")
+    target_model = XCARD_TARGET_RESOURCE.read_bytes()
+    if not target_model:
+        raise ValueError("XCard built-in target model is empty")
+    with source.open("rb") as original:
+        original.seek(offset)
+        if original.read(XCARD_SONGTI_SIZE) != font:
+            raise ValueError("XCard default model image does not contain the expected Songti font")
+        original.seek(XCARD_TARGET_MODEL_ADDR - MODEL_ADDR)
+        if original.read(len(target_model)) != target_model:
+            raise ValueError("XCard default model image does not contain the built-in target model")
+
+    shutil.copyfile(source, destination)
+    with destination.open("r+b") as staged:
+        staged.seek(offset)
+        staged.write(b"\xff" * XCARD_SONGTI_SIZE)
+    return destination
 
 
 def write_kfpkg(partitions, output):
@@ -244,9 +273,16 @@ def pack(args):
         if image.stat().st_size != spiffs_size:
             raise ValueError(f"SPIFFS image must be exactly 0x{spiffs_size:X} bytes")
 
+        models = args.models
+        if getattr(args, "strip_xcard_songti", False):
+            models = prepare_xcard_models(
+                models,
+                temp / "xcard-models.bin",
+            )
+
         partitions = [
             (args.firmware, "labplus.bin", 0, True),
-            (args.models, "0x300000.bin", MODEL_ADDR, False),
+            (models, "0x300000.bin", MODEL_ADDR, False),
             (image, "maixpy_spiffs.img", spiffs_addr, False),
         ]
         temporary_package = temp / "firmware.kfpkg"
@@ -285,6 +321,7 @@ def main():
     board_build = PROJECT / "build" / args.board
     if args.firmware is None:
         args.firmware = board_build / "labplus.bin"
+    args.strip_xcard_songti = args.board == "owl_xcard" and args.models is None
     if args.models is None:
         if args.board in ("owl_2024", "owl_xcard"):
             args.models = PROJECT / "k210_model" / "labplus_owl_2024_models_0x300000.bin"

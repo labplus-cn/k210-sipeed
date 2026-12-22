@@ -229,7 +229,7 @@ class EndToEndProtocolTests(unittest.TestCase):
                 self.assert_frames_valid(rx.frames, b"\xbb\xaa", 12)
 
     def test_custom_model_uses_real_string_frame_and_ack(self):
-        for board in BOARDS:
+        for board in ('labplus_owl_2024',):
             with self.subTest(board=board):
                 host, device, tx, rx, _ = pair(board)
                 env = device.process_cmd.__func__.__globals__

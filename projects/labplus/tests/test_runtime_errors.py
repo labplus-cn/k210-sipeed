@@ -27,12 +27,14 @@ def load_model(board, filename, name):
 
 class RuntimeErrorTests(unittest.TestCase):
     def test_model_errors_propagate_instead_of_empty_results(self):
-        cases = (('guidepost.py', 'Guidepost'),
-                 ('self_learning_classifier.py', 'Self_learning_classifier'),
-                 ('qrcode.py', 'Apriltag'), ('color.py', 'Color_Extractor'),
-                 ('kpu_kmodel.py', 'KPU_YOLO_KMODEL'))
+        cases = (('self_learning_classifier.py', 'Self_learning_classifier'),
+                 ('qrcode.py', 'Apriltag'), ('color.py', 'Color_Extractor'))
         for board in BOARDS:
-            for filename, name in cases:
+            board_cases = cases
+            if board != 'labplus_owl_xcard':
+                board_cases += (('guidepost.py', 'Guidepost'),
+                                ('kpu_kmodel.py', 'KPU_YOLO_KMODEL'))
+            for filename, name in board_cases:
                 with self.subTest(board=board, name=name):
                     model = load_model(board, filename, name)
                     model.sensor = SimpleNamespace(snapshot=failing)
@@ -46,9 +48,11 @@ class RuntimeErrorTests(unittest.TestCase):
 
     def test_internal_inference_failures_propagate(self):
         for board in BOARDS:
-            for filename, name, attribute in (('guidepost.py', 'Guidepost', 'forward'),
-                                               ('self_learning_classifier.py', 'Self_learning_classifier', 'predict'),
-                                               ('kpu_kmodel.py', 'KPU_YOLO_KMODEL', 'run_yolo2')):
+            cases = (('self_learning_classifier.py', 'Self_learning_classifier', 'predict'),)
+            if board != 'labplus_owl_xcard':
+                cases += (('guidepost.py', 'Guidepost', 'forward'),
+                          ('kpu_kmodel.py', 'KPU_YOLO_KMODEL', 'run_yolo2'))
+            for filename, name, attribute in cases:
                 with self.subTest(board=board, name=name):
                     model = load_model(board, filename, name)
                     model.sensor = SimpleNamespace(snapshot=lambda: object())
@@ -85,12 +89,13 @@ class RuntimeErrorTests(unittest.TestCase):
     def test_no_detection_remains_a_normal_empty_result(self):
         for board in BOARDS:
             with self.subTest(board=board):
-                yolo = load_model(board, 'kpu_kmodel.py', 'KPU_YOLO_KMODEL')
-                yolo.sensor = SimpleNamespace(snapshot=lambda: object())
-                yolo.kpu = SimpleNamespace(run_yolo2=lambda *a: None)
-                yolo.lcd = SimpleNamespace(display=lambda image: None)
-                yolo.task = None
-                self.assertEqual(yolo.recognize(), (None, None))
+                if board != 'labplus_owl_xcard':
+                    yolo = load_model(board, 'kpu_kmodel.py', 'KPU_YOLO_KMODEL')
+                    yolo.sensor = SimpleNamespace(snapshot=lambda: object())
+                    yolo.kpu = SimpleNamespace(run_yolo2=lambda *a: None)
+                    yolo.lcd = SimpleNamespace(display=lambda image: None)
+                    yolo.task = None
+                    self.assertEqual(yolo.recognize(), (None, None))
                 tag = load_model(board, 'qrcode.py', 'Apriltag')
                 tag.sensor = SimpleNamespace(snapshot=lambda: SimpleNamespace(find_apriltags=lambda **kw: []))
                 tag.lcd = SimpleNamespace(display=lambda image: None)
@@ -176,7 +181,10 @@ class RuntimeErrorTests(unittest.TestCase):
         class StopLoop(BaseException):
             pass
         for board in BOARDS:
-            for mode, camera_attr, host_attr, flag in modes:
+            board_modes = modes
+            if board == 'labplus_owl_xcard':
+                board_modes = tuple(item for item in modes if item[0] not in (2, 10, 11, 16))
+            for mode, camera_attr, host_attr, flag in board_modes:
                 with self.subTest(board=board, mode=mode):
                     host, camera, _, _, _ = pair(board)
                     env = camera.uart_listen.__func__.__globals__

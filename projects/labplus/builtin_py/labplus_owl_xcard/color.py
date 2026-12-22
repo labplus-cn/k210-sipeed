@@ -10,7 +10,8 @@ LAB_LIMITS = ((0, 100), (-128, 127), (-128, 127))
 DEFAULT_THRESHOLD_MARGIN = (5, 10, 10)
 
 class Color(object):
-    def __init__(self, lcd=None, sensor=None):
+    def __init__(self, lcd=None, sensor=None, record_path=None):
+        self.record_path = record_path or '/flash/_color_record.txt'
         self.lcd = lcd
         self.sensor = sensor
         self.roi = [135,95,60,60]
@@ -145,7 +146,7 @@ class Color(object):
         #保存数据
     def save_data(self, record):
         print('color_record')
-        with open("/flash/_color_record.txt", "a") as f:
+        with open(self.record_path, "a") as f:
             f.write(str(record))
             f.write("\n")
             f.close()
@@ -153,7 +154,7 @@ class Color(object):
     #载入数据
     def load_data(self):
         if(self.color_file_exits):
-            with open("/flash/_color_record.txt", "r") as f:
+            with open(self.record_path, "r") as f:
                 while(1):
                     line = f.readline()
                     if not line:
@@ -166,18 +167,19 @@ class Color(object):
     def init_data(self):
         import os
         for v in os.listdir('/flash'):
-            if v == '_color_record.txt':
+            if v == self.record_path.rsplit('/', 1)[-1]:
                 self.color_file_exits = 1
     
         if(self.color_file_exits==0):
-            with open("/flash/_color_record.txt", "w") as f:
+            with open(self.record_path, "w") as f:
                 f.close()
 
     #清空数据
     def clear_data(self):
-        self.threshold_list = []
-        with open("/flash/_color_record.txt", "w") as f:
+        with open(self.record_path, "w") as f:
             f.close()
+        self.threshold_list = []
+        self.index = -1
         time.sleep_ms(3)
 
 

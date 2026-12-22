@@ -12,7 +12,7 @@ PROJECT = Path(__file__).resolve().parents[1]
 
 class GuidepostTests(unittest.TestCase):
     def test_inference_exception_is_reported_on_updated_boards(self):
-        for board in ("labplus_owl_2024", "labplus_owl_xcard", "labplus_owl_gansu"):
+        for board in ("labplus_owl_2024", "labplus_owl_gansu"):
             with self.subTest(board=board):
                 path = PROJECT / "builtin_py" / board / "guidepost.py"
                 tree = ast.parse(path.read_text(encoding="utf-8"))

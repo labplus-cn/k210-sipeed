@@ -1,0 +1,388 @@
+"""Workspace selection, persistence and release on the XCard camera."""
+import ast
+from pathlib import Path
+from types import SimpleNamespace
+import gc
+import os
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from test_mode_initialization import load_camera
+
+PROJECT = Path(__file__).resolve().parents[1]
+SOURCE = PROJECT / 'builtin_py' / 'labplus_owl_xcard' / 'self_learning_classifier.py'
+
+
+def classifier_class(files):
+    tree = ast.parse(SOURCE.read_text(encoding='utf-8'))
+    cls = next(node for node in tree.body if isinstance(node, ast.ClassDef))
+    env = {'gc': gc, 'os': SimpleNamespace(listdir=lambda path: list(files)),
+           'time': SimpleNamespace(sleep_ms=lambda ms: None),
+           'Draw_CJK_String': lambda *a, **kw: None}
+    exec(compile(ast.Module(body=[cls], type_ignores=[]), str(SOURCE), 'exec'), env)
+    return env['Self_learning_classifier']
+
+
+class WorkspaceTests(unittest.TestCase):
+    def test_classifier_retraining_and_exit_keep_other_workspace(self):
+        camera, env = load_camera('labplus_owl_xcard')
+        env['UNSUPPORTED_MODE_IDS'] = (2, 10, 16, 20)
+        files = {}
+        cls = classifier_class(set())
+        cls._classifier_exists.__globals__['os'] = SimpleNamespace(
+            listdir=lambda _: [name.rsplit('/', 1)[-1] for name in files])
+        class Native:
+            def __init__(self, value=None): self.value = value
+            def train(self): pass
+            def save(self, path): files[path] = self.value
+        class Factory:
+            def __call__(self, model, classes, samples): return Native()
+            def load(self, model, path): return Native(files[path]), 2, 18
+        kpu = SimpleNamespace(classifier=Factory(), deinit=lambda _: None)
+        def factory(**kwargs):
+            obj = object.__new__(cls)
+            obj.model, obj.kpu = 'model', kpu
+            obj.storage_path = kwargs['storage_path']
+            obj.class_num = obj.requested_class_num = kwargs['class_num']
+            obj.sample_num = obj.requested_sample_num = kwargs['sample_num']
+            obj.flag_add_class = obj.flag_add_sample = obj.flag_train = 0
+            obj.classifier = Native()
+            obj.sensor = SimpleNamespace(snapshot=lambda: object())
+            obj.lcd = SimpleNamespace(display=lambda _: None)
+            if obj._classifier_exists(obj.storage_path):
+                obj.load_classifier(obj.storage_path)
+            return obj
+        env['Self_learning_classifier'] = factory
+        packet = lambda slot: [0xaa, 0xbb, 1, 6, 1, 2, 18, 1, 60, 0xa5, 0xc7, slot, 0, 0]
+        def train(value):
+            camera.process_cmd([0xaa, 0xbb, 1, 6, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+            camera.slc.classifier.value = value
+            camera.slc.flag_add_class = 0
+            camera.slc.flag_train = 1
+            camera.slc.train()
+        camera._process_uart_frame(packet(1))
+        train('offline old')
+        camera._process_uart_frame(packet(2))
+        train('creative')
+        camera._process_uart_frame(packet(1))
+        self.assertEqual(camera.slc.classifier.value, 'offline old')
+        train('offline new')
+        camera.switcherMode(1)
+        camera._process_uart_frame(packet(2))
+        self.assertEqual(camera.slc.classifier.value, 'creative')
+        camera._process_uart_frame(packet(1))
+        self.assertEqual(camera.slc.classifier.value, 'offline new')
+
+    def test_face_and_qrcode_rerecord_and_exit_keep_other_workspace(self):
+        cases = (('face_recognization.py', 'Face_recognization', 5, 'fac',
+                  'feature_file_exits', 'record_ftrs', [1, 2], [3, 4], [5, 6]),
+                 ('qrcode.py', 'QRCode', 8, 'qrcode', 'qrcode_file_exits',
+                  'QRCodeName', 'one', 'two', 'three'))
+        original_open = open
+        with tempfile.TemporaryDirectory() as directory:
+            def mapped_open(path, *args, **kwargs):
+                return original_open(os.path.join(directory, str(path).rsplit('/', 1)[-1]), *args, **kwargs)
+            with patch('builtins.open', mapped_open), patch('os.listdir', lambda _: [e.name for e in os.scandir(directory)]):
+                for filename, classname, mode, attr, flag, field, first, second, replacement in cases:
+                    with self.subTest(feature=classname):
+                        camera, env = load_camera('labplus_owl_xcard')
+                        env['UNSUPPORTED_MODE_IDS'] = (2, 10, 16, 20)
+                        source = PROJECT / 'builtin_py' / 'labplus_owl_xcard' / filename
+                        tree = ast.parse(source.read_text(encoding='utf-8'))
+                        node = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == classname)
+                        module_env = {'time': SimpleNamespace(sleep_ms=lambda _: None)}
+                        exec(compile(ast.Module(body=[node], type_ignores=[]), str(source), 'exec'), module_env)
+                        cls = module_env[classname]
+                        def factory(**kwargs):
+                            obj = object.__new__(cls)
+                            obj.record_path = kwargs['record_path']
+                            setattr(obj, flag, 0)
+                            setattr(obj, field, [])
+                            obj.flag_add = 0
+                            obj.init_data()
+                            obj.load_data()
+                            return obj
+                        env[classname] = factory
+                        packet = lambda slot: [0xaa, 0xbb, 1, mode, 1, 2, 80, 1, 0, 0, 0xc7, slot, 0, 0]
+                        camera._process_uart_frame(packet(1))
+                        getattr(camera, attr).save_data(first)
+                        camera._process_uart_frame(packet(2))
+                        getattr(camera, attr).save_data(second)
+                        camera._process_uart_frame(packet(1))
+                        self.assertEqual(getattr(getattr(camera, attr), field), [first])
+                        camera.process_cmd([0xaa, 0xbb, 1, mode, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0])
+                        getattr(camera, attr).save_data(replacement)
+                        camera.switcherMode(1)
+                        camera._process_uart_frame(packet(2))
+                        self.assertEqual(getattr(getattr(camera, attr), field), [second])
+                        camera._process_uart_frame(packet(1))
+                        self.assertEqual(getattr(getattr(camera, attr), field), [replacement])
+
+    def test_color_switch_rerecord_exit_and_reload_preserve_both_datasets(self):
+        camera, env = load_camera('labplus_owl_xcard')
+        env['UNSUPPORTED_MODE_IDS'] = (2, 10, 16, 20)
+        source = PROJECT / 'builtin_py' / 'labplus_owl_xcard' / 'color.py'
+        tree = ast.parse(source.read_text(encoding='utf-8'))
+        node = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'Color')
+        color_env = {'time': SimpleNamespace(sleep_ms=lambda _: None)}
+        exec(compile(ast.Module(body=[node], type_ignores=[]), str(source), 'exec'), color_env)
+        cls = color_env['Color']
+        def color_factory(**kwargs):
+            obj = object.__new__(cls)
+            obj.record_path = kwargs['record_path']
+            obj.color_file_exits = 0
+            obj.threshold_list = []
+            obj.flag_add = 0
+            obj.init_data()
+            obj.load_data()
+            return obj
+        env['Color'] = color_factory
+        packet = lambda slot: [0xaa, 0xbb, 1, 7, 1, 0, 0, 0, 0, 0, 0xc7, slot, 0, 0]
+        original_open = open
+        with tempfile.TemporaryDirectory() as directory:
+            def mapped_open(path, *args, **kwargs):
+                return original_open(os.path.join(directory, str(path).rsplit('/', 1)[-1]), *args, **kwargs)
+            with patch('builtins.open', mapped_open), patch('os.listdir', lambda _: [e.name for e in os.scandir(directory)]):
+                camera._process_uart_frame(packet(1))
+                camera.color.save_data((1, 2, 3, 4, 5, 6))
+                camera._process_uart_frame(packet(2))
+                camera.color.save_data((7, 8, 9, 10, 11, 12))
+                camera._process_uart_frame(packet(1))
+                self.assertEqual(camera.color.threshold_list, [(1, 2, 3, 4, 5, 6)])
+                camera.process_cmd([0xaa, 0xbb, 1, 7, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0])
+                camera.color.save_data((13, 14, 15, 16, 17, 18))
+                camera.switcherMode(1)
+                camera._process_uart_frame(packet(2))
+                self.assertEqual(camera.color.threshold_list, [(7, 8, 9, 10, 11, 12)])
+                camera._process_uart_frame(packet(1))
+                self.assertEqual(camera.color.threshold_list, [(13, 14, 15, 16, 17, 18)])
+
+    def test_all_recording_features_select_separate_workspaces(self):
+        camera, env = load_camera('labplus_owl_xcard')
+        observed = []
+        for mode, feature, constructor in ((5, 'face', 'Face_recognization'),
+                                           (7, 'color', 'Color'),
+                                           (8, 'qrcode', 'QRCode')):
+            env[constructor] = lambda **kwargs: observed.append(kwargs['record_path']) or object()
+            for slot in (1, 2):
+                command = [0xaa, 0xbb, 1, mode, 1, 2, 80, 1, 0, 0, 0xc7, slot, 0, 0]
+                camera.process_cmd(command)
+            self.assertEqual(observed[-2:], ['/flash/xcard_' + feature + '_offline.txt',
+                                             '/flash/xcard_' + feature + '_creative.txt'])
+            command[10] = 0
+            camera.process_cmd(command)
+            self.assertIsNone(observed[-1])
+            command[10], command[11] = 0xc7, 3
+            with self.assertRaises(ValueError):
+                camera.process_cmd(command)
+
+    def test_recording_load_and_clear_do_not_touch_other_workspace(self):
+        cases = (('face_recognization.py', 'Face_recognization', 'feature_file_exits',
+                  'record_ftrs', [1, 2]),
+                 ('color.py', 'Color', 'color_file_exits', 'threshold_list', (1, 2, 3, 4, 5, 6)),
+                 ('qrcode.py', 'QRCode', 'qrcode_file_exits', 'QRCodeName', 'example'))
+        original_open = open
+        with tempfile.TemporaryDirectory() as directory:
+            def mapped_open(path, *args, **kwargs):
+                return original_open(os.path.join(directory, str(path).rsplit('/', 1)[-1]), *args, **kwargs)
+            with patch('builtins.open', mapped_open), patch('os.listdir', lambda path: list(os.scandir(directory))):
+                # Return names, as MicroPython os.listdir does.
+                with patch('os.listdir', lambda path: [entry.name for entry in os.scandir(directory)]):
+                    for filename, classname, flag, data_field, value in cases:
+                        source = PROJECT / 'builtin_py' / 'labplus_owl_xcard' / filename
+                        tree = ast.parse(source.read_text(encoding='utf-8'))
+                        node = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == classname)
+                        env = {'time': SimpleNamespace(sleep_ms=lambda _: None)}
+                        exec(compile(ast.Module(body=[node], type_ignores=[]), str(source), 'exec'), env)
+                        cls = env[classname]
+                        def make(workspace):
+                            obj = object.__new__(cls)
+                            obj.record_path = '/flash/' + classname + '_' + workspace + '.txt'
+                            setattr(obj, flag, 0)
+                            setattr(obj, data_field, [])
+                            return obj
+                        offline, creative = make('offline'), make('creative')
+                        offline.index = creative.index = 2
+                        offline.init_data()
+                        creative.init_data()
+                        second = {'Face_recognization': [3, 4],
+                                  'Color': (7, 8, 9, 10, 11, 12),
+                                  'QRCode': 'other'}[classname]
+                        offline.save_data(value)
+                        creative.save_data(second)
+                        offline.clear_data()
+                        if classname != 'Face_recognization':
+                            self.assertEqual(offline.index, -1)
+                            self.assertEqual(creative.index, 2)
+                        restored = make('creative')
+                        restored.init_data()
+                        restored.load_data()
+                        self.assertEqual(getattr(restored, data_field), [second])
+                        offline.save_data(value)
+                        creative.clear_data()
+                        if classname != 'Face_recognization':
+                            self.assertEqual(creative.index, -1)
+                        restored_offline = make('offline')
+                        restored_offline.init_data()
+                        restored_offline.load_data()
+                        self.assertEqual(getattr(restored_offline, data_field), [value])
+                        if classname == 'Face_recognization':
+                            offline.record_ftr = creative.record_ftr = restored.record_ftr = []
+
+    def test_failed_clear_stops_recording_without_starting_new_session(self):
+        camera, _ = load_camera('labplus_owl_xcard')
+        def fail():
+            raise OSError('cannot clear data')
+        for mode, attr, flag in ((5, 'fac', 'flag_add'),
+                                 (7, 'color', 'flag_color_recognize'),
+                                 (8, 'qrcode', 'flag_qrcode_recognize')):
+            obj = SimpleNamespace(flag_add=1, clear_data=fail)
+            setattr(camera, attr, obj)
+            setattr(camera.k210, flag, 1)
+            command = [0xaa, 0xbb, 1, mode, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0]
+            with self.subTest(mode=mode):
+                with self.assertRaises(OSError):
+                    camera.process_cmd(command)
+                self.assertEqual(obj.flag_add, 0)
+                self.assertEqual(getattr(camera.k210, flag), 0)
+
+    def test_failed_file_clear_keeps_existing_in_memory_records(self):
+        for filename, classname, field in (('face_recognization.py', 'Face_recognization', 'record_ftrs'),
+                                          ('color.py', 'Color', 'threshold_list'),
+                                          ('qrcode.py', 'QRCode', 'QRCodeName')):
+            source = PROJECT / 'builtin_py' / 'labplus_owl_xcard' / filename
+            tree = ast.parse(source.read_text(encoding='utf-8'))
+            node = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == classname)
+            env = {'time': SimpleNamespace(sleep_ms=lambda _: None)}
+            exec(compile(ast.Module(body=[node], type_ignores=[]), str(source), 'exec'), env)
+            obj = object.__new__(env[classname])
+            obj.record_path, obj.index = '/flash/current.txt', 2
+            setattr(obj, field, ['existing'])
+            with self.subTest(feature=classname), patch('builtins.open', side_effect=OSError('flash full')):
+                with self.assertRaises(OSError):
+                    obj.clear_data()
+                self.assertEqual(getattr(obj, field), ['existing'])
+                self.assertEqual(obj.index, 2)
+    def test_uart_initialization_selects_distinct_paths(self):
+        camera, env = load_camera('labplus_owl_xcard')
+        observed = []
+        env['Self_learning_classifier'] = lambda **kw: observed.append(kw) or object()
+        for slot in (1, 2):
+            command = [0xaa, 0xbb, 1, 6, 1, 2, 18, 1, 60, 0xa5, 0xc7, slot, 0, 0]
+            camera.process_cmd(command)
+        self.assertEqual([item['storage_path'] for item in observed],
+                         ['/flash/xcard_slc_offline.classifier',
+                          '/flash/xcard_slc_creative.classifier'])
+        command[11] = 3
+        with self.assertRaises(ValueError):
+            camera.process_cmd(command)
+        command[11], command[5] = 1, 3
+        with self.assertRaises(ValueError):
+            camera.process_cmd(command)
+        command[10], command[5] = 0, 3
+        camera.process_cmd(command)
+        self.assertIsNone(observed[-1]['storage_path'])
+
+    def test_training_saves_selected_workspace_and_releases_resources(self):
+        cls = classifier_class(set())
+        events = []
+        class Native:
+            def train(self): events.append('train')
+            def save(self, name): events.append(('save', name))
+            def __del__(self): events.append('classifier release')
+        obj = object.__new__(cls)
+        obj.classifier, obj.model = Native(), 'model'
+        obj.storage_path = '/flash/xcard_slc_offline.classifier'
+        obj.flag_train = 1
+        obj.sensor = SimpleNamespace(snapshot=lambda: object())
+        obj.lcd = SimpleNamespace(display=lambda img: None)
+        obj.kpu = SimpleNamespace(deinit=lambda model: events.append(('deinit', model)))
+        obj.train()
+        self.assertEqual(events[:2], ['train', ('save', obj.storage_path)])
+        self.assertEqual(obj.flag_train, 0)
+        obj.__del__()
+        obj.__del__()
+        self.assertEqual(events[2:], ['classifier release', ('deinit', 'model')])
+
+    def test_existing_save_and_load_commands_stay_in_selected_workspace(self):
+        camera, _ = load_camera('labplus_owl_xcard')
+        camera.slc = SimpleNamespace(storage_path='/flash/xcard_slc_offline.classifier')
+        for action in (4, 5):
+            name = b'/flash/xcard_slc_creative.classifier'
+            command = [0xaa, 0xbb, 2, 6, action, 0, 0, 0, len(name)] + list(name) + [0]
+            camera.process_cmd(command)
+        self.assertEqual(camera.k210.slc_mode_name, camera.slc.storage_path)
+        self.assertEqual(camera.k210.slc_lode_mode_name, camera.slc.storage_path)
+
+    def test_legacy_paths_cannot_access_any_reserved_workspace_file(self):
+        camera, _ = load_camera('labplus_owl_xcard')
+        camera.slc = SimpleNamespace(storage_path=None)
+        for action in (4, 5):
+            for name in ('xcard_face_offline.txt', '/flash/./xcard_color_creative.txt',
+                         '../flash/xcard_qrcode_offline.txt',
+                         '/flash/../flash/xcard_slc_creative.classifier'):
+                content = name.encode('utf-8')
+                command = [0xaa, 0xbb, 2, 6, action, 0, 0, 0, len(content)] + list(content) + [0]
+                with self.subTest(action=action, path=name):
+                    with self.assertRaises(ValueError):
+                        camera.process_cmd(command)
+
+    def test_retraining_selected_workspace_starts_fresh_and_keeps_saved_file(self):
+        cls = classifier_class(set())
+        events = []
+        class Native:
+            def __del__(self): events.append('release old')
+        obj = object.__new__(cls)
+        obj.classifier = Native()
+        obj.model = 'model'
+        obj.storage_path = '/flash/xcard_slc_offline.classifier'
+        obj.flag_add_class = obj.flag_add_sample = obj.flag_train = 0
+        obj.requested_class_num, obj.requested_sample_num = 2, 38
+        obj.class_num, obj.sample_num = 2, 18
+        obj.kpu = SimpleNamespace(classifier=lambda model, count, samples:
+                                  events.append((model, count, samples)) or object(),
+                                  deinit=lambda model: None)
+        obj.start_new_training()
+        self.assertEqual(events, ['release old', ('model', 2, 38)])
+        self.assertEqual(obj.flag_add_class, 1)
+        with self.assertRaises(RuntimeError):
+            obj.start_new_training()
+        obj.__del__()
+
+    def test_load_uses_selected_file_and_releases_previous_classifier(self):
+        name = '/flash/xcard_slc_creative.classifier'
+        cls = classifier_class({'xcard_slc_creative.classifier'})
+        events = []
+        obj = object.__new__(cls)
+        class Native:
+            def __del__(self): events.append('release')
+        obj.classifier = Native()
+        obj.model, obj.storage_path = 'model', name
+        obj.sensor = SimpleNamespace(snapshot=lambda: object())
+        obj.lcd = SimpleNamespace(display=lambda img: None)
+        loaded = SimpleNamespace(__del__=lambda: events.append('loaded release'))
+        factory = SimpleNamespace(load=lambda model, path: (loaded, 2, 18))
+        obj.kpu = SimpleNamespace(classifier=factory, deinit=lambda model: None)
+        self.assertTrue(obj.load_classifier(name))
+        self.assertEqual(events, ['release'])
+        self.assertIs(obj.classifier, loaded)
+        self.assertFalse(obj._classifier_exists('/flash/xcard_slc_offline.classifier'))
+        obj.__del__()
+
+    def test_save_failure_is_not_reported_as_success(self):
+        cls = classifier_class(set())
+        obj = object.__new__(cls)
+        def fail_save(path):
+            raise OSError('flash full')
+        obj.classifier = SimpleNamespace(train=lambda: None, save=fail_save)
+        obj.storage_path = '/flash/xcard_slc_offline.classifier'
+        obj.flag_train = 1
+        with self.assertRaisesRegex(OSError, 'flash full'):
+            obj.train()
+        self.assertEqual(obj.flag_train, 0)
+        obj.classifier = None
+
+
+if __name__ == '__main__':
+    unittest.main()

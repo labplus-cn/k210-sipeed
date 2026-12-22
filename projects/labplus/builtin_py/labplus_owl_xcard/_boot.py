@@ -39,7 +39,7 @@ while True:
     if utime.ticks_ms() - start > 200:
         break
     if s2.value() == 0: # 等待按键按下
-        print('# 进入下载模式')
+        print('# 进入烧录模式 / In download mode.')
         d.value(0)
         clear.value(1)
         utime.sleep_ms(2)
@@ -50,7 +50,12 @@ while True:
         clear.value(0)
         import lcd,image
         img = image.Image()
-        img.draw_string(80, 120, "In download mode.", scale=1.5)
+        img.draw_string(80, 125, "In download mode.", scale=1.5)
+        try:
+            from display import Draw_CJK_String
+            Draw_CJK_String('进入烧录模式', 105, 100, img)
+        except Exception as e:
+            print('[download mode] Chinese font unavailable:', e)
         lcd.init(freq=15000000, invert=1)
         lcd.rotation(2) 
         lcd.display(img) 

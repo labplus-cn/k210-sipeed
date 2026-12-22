@@ -1,9 +1,15 @@
 import gc
 import math
 
+try:
+    from display import Draw_CJK_String
+except ImportError:
+    # Allows host-side source checks without the K210 display module.
+    Draw_CJK_String = None
+
 
 class CNN_MNIST:
-    MODEL_PATH = '/sd/uint8_mnist_cnn_model.kmodel'
+    MODEL_ADDR = 0x610000
     ROI = (88, 48, 144, 144)
     MIN_CONTRAST = 100
     MIN_CONFIDENCE = 0.98
@@ -15,7 +21,7 @@ class CNN_MNIST:
         self.candidate = None
         self.confirm_count = 0
         try:
-            self.task = kpu.load(self.MODEL_PATH)
+            self.task = kpu.load(self.MODEL_ADDR)
             if not kpu.set_outputs(self.task, 0, 1, 1, 10):
                 raise ValueError('CNN MNIST output shape invalid')
             sensor.reset(freq=24000000)
@@ -40,7 +46,7 @@ class CNN_MNIST:
         hist = gray.get_histogram()
         contrast = hist.get_percentile(0.98).value() - hist.get_percentile(0.02).value()
         result, score = None, 0
-        color, label = (255, 0, 0), 'No digit'
+        color, label = (255, 0, 0), '未检测到数字'
         if contrast < self.MIN_CONTRAST:
             self.candidate, self.confirm_count = None, 0
         else:
@@ -57,7 +63,7 @@ class CNN_MNIST:
             confidence = weights[digit] / sum(weights)
             if confidence < self.MIN_CONFIDENCE:
                 self.candidate, self.confirm_count = None, 0
-                label = 'Uncertain'
+                label = '识别不确定'
             else:
                 if self.candidate == digit:
                     self.confirm_count = min(self.confirm_count + 1, self.CONFIRM_FRAMES)
@@ -66,11 +72,14 @@ class CNN_MNIST:
                 color = (255, 255, 0)
                 if self.confirm_count >= self.CONFIRM_FRAMES:
                     result, score = digit, min(100, int(round(confidence * 100)))
-                    color, label = (0, 255, 0), '%d: %.1f%%' % (digit, confidence * 100)
+                    color, label = (0, 255, 0), '识别数字：%d（%.1f%%）' % (digit, confidence * 100)
                 else:
-                    label = 'Checking %d/%d' % (self.confirm_count, self.CONFIRM_FRAMES)
+                    label = '确认中 %d/%d' % (self.confirm_count, self.CONFIRM_FRAMES)
         img.draw_rectangle(self.ROI, color=color, thickness=2)
-        img.draw_string(4, 3, label, color=color, scale=2)
+        if Draw_CJK_String is None:
+            img.draw_string(4, 3, label, color=color, scale=2)
+        else:
+            Draw_CJK_String(label, 4, 3, img, color=color)
         self.lcd.display(img)
         gc.collect()
         return result, score

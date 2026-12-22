@@ -1,7 +1,7 @@
 import time
 import machine
 from machine import UART
-from Maix import GPIO, utils
+from Maix import utils
 import KPU as kpu
 import sensor, lcd, image
 from board import button, LED
@@ -11,18 +11,14 @@ import gc
 from fpioa_manager import fm
 from self_learning_classifier import *
 from face_recognization import *
-from mnist import *
 from cnn_mnist import CNN_MNIST
 from yolo_detect import *
 from face_detect import *
 from color import *
 from qrcode import *
-from guidepost import *
-from kpu_kmodel import *
 from track import *
+from kpu_kmodel import BUILTIN_MODEL_ADDR, KPU_KMODEL
 
-from display import Draw_CJK_String
-import video
 utils.gc_heap_size(0x60000) 
 """ 
 -------------------------------------------------------------------------------------------------------
@@ -30,23 +26,26 @@ utils.gc_heap_size(0x60000)
 -------------------------------------------------------------------------------------------------------
 """
 DEFAULT_MODE = 1
-MNIST_MODE = 2 #
 OBJECT_RECOGNIZATION_MODE = 3 #
 FACE_DETECTION_MODE = 4
 FACE_RECOGNIZATION_MODE = 5
 SELF_LEARNING_CLASSIFIER_MODE = 6 #
 COLOE_MODE = 7
 QRCODE_MODE = 8
-GUIDEPOST_MODE = 10 #清华教材交通标志识别
-KPU_MODEL_MODE = 11 #自定义模型
 TRACK_MODE= 12 #色块识别
 COLOR_STATISTICS_MODE=13 # 颜色的统计信息
 COLOR_EXTRACTO_MODE=14 # LAB颜色提取器
 APRILTAG_MODE=15
-KPU_YOLO_MODEL_MODE = 16 #自定义YOLO模型
+KPU_MODEL_MODE = 11 # 水果分拣内置模型，KPU 分类识别
 CNN_MNIST_MODE = 17
-VIDEO_MODE = 20
 FACTORY_MODE = 99
+# Old road-sign, custom-YOLO, and recording commands are not provided by the
+# XCard camera firmware. Mode 11 uses the built-in model at 0xC50000.
+UNSUPPORTED_MODE_IDS = (2, 10, 16, 20)
+BUILTIN_TARGET_MODEL_ADDR = BUILTIN_MODEL_ADDR
+SLC_WORKSPACE_MARKER = 0xC7
+SLC_WORKSPACE_OFFLINE = 1
+SLC_WORKSPACE_CREATIVE = 2
 
 class AICamera(object):
     class K210:
@@ -55,7 +54,7 @@ class AICamera(object):
             self.cmd = []
             self.mode = DEFAULT_MODE
             self.sensor_choice = 1
-            self.flag_mnist_recognize = 0 
+            self.flag_mnist_recognize = 0
             self.flag_add = 0
             self.flag_fac_recognize = 0
             self.flag_yolo_recognize = 0
@@ -73,19 +72,12 @@ class AICamera(object):
             self.flag_qrcode_add = 0
             self.flag_qrcode_recognize = 0
             #
-            self.flag_guidepost_recognize = 0
-            #KPU
-            self.kpu_kmodel_name = ''
-            self.flag_kpu_kmodel_init = 0
             self.flag_kpu_recognize = 0
-            #
             self.flag_track_recognize = 0
             self.flag_color_statistics_recognize = 0
             self.flag_color_ex_recognize = 0     
             #
             self.flag_apriltag_recognize = 0
-            #
-            self.flag_kpu_yolol_recognize = 0
             #工厂测试
             self.lcd_test = False
             self.sensor_test = False
@@ -140,15 +132,12 @@ class AICamera(object):
         self.face_detect = None
         self.fac= None
         self.color = None
-        self.mnist = None
-        self.guidepost = None
+        self.kpu_model = None
         self.track = None
         self.color_statistics=None
         self.color_ex=None
         self.apriltag=None
-        self.kpu_model=None
         self.qrcode = None
-        self.kpu_yolo_model=None
 
         # sensor config
         self._choice=1
@@ -251,6 +240,7 @@ class AICamera(object):
             data = self.uart.read(pending)
             if data:
                 self._uart_rx.extend(data)
+                self._uart_rx_last_data_ms = time.ticks_ms()
 
     def _uart_find_header(self, start):
         buf = self._uart_rx
@@ -266,6 +256,18 @@ class AICamera(object):
     def uart_handle(self):
         self._uart_read_pending()
         buf = self._uart_rx
+        now = time.ticks_ms()
+        last_data = getattr(self, '_uart_rx_last_data_ms', now)
+        quarantine_started = getattr(self, '_uart_quarantine_started_ms', None)
+        if quarantine_started is not None:
+            # The residual bytes of a damaged frame have no trustworthy boundary.
+            # Drop them until the link is quiet, with a cap for continuous traffic.
+            self._uart_rx = bytearray()
+            if (time.ticks_diff(now, last_data) >= 100
+                    or time.ticks_diff(now, quarantine_started) >= 1000):
+                self._uart_quarantine_started_ms = None
+            return
+        partial_started = getattr(self, '_uart_partial_started_ms', None)
         start = self._uart_find_header(0)
         while len(buf) - start >= 3:
             frame_type = buf[start + 2]
@@ -273,22 +275,48 @@ class AICamera(object):
                 size = 14
             elif frame_type == 0x02:
                 if len(buf) - start < 9:
+                    if partial_started is None:
+                        partial_started = now
+                    if (time.ticks_diff(now, last_data) >= 1000
+                            or time.ticks_diff(now, partial_started) >= 3000):
+                        self._uart_rx = bytearray()
+                        self._uart_partial_started_ms = None
+                        self._uart_quarantine_started_ms = now
+                        print('[UART] discarded incomplete frame')
+                        return
                     break
                 size = 10 + buf[start + 8]
             else:
-                start = self._uart_find_header(start + 1)
-                continue
+                self._uart_rx = bytearray()
+                self._uart_partial_started_ms = None
+                self._uart_quarantine_started_ms = now
+                print('[UART] discarded invalid frame')
+                return
 
             end = start + size
             if end > len(buf):
+                if partial_started is None:
+                    partial_started = now
+                if (time.ticks_diff(now, last_data) >= 1000
+                        or time.ticks_diff(now, partial_started) >= 3000):
+                    self._uart_rx = bytearray()
+                    self._uart_partial_started_ms = None
+                    self._uart_quarantine_started_ms = now
+                    print('[UART] discarded incomplete frame')
+                    return
                 break
             if frame_type == 0x01 and self.CheckCode(buf[start:end - 1]) != buf[end - 1]:
-                # A missing byte may have exposed the next header inside this span.
-                start = self._uart_find_header(start + 1)
-                continue
+                self._uart_rx = bytearray()
+                self._uart_partial_started_ms = None
+                self._uart_quarantine_started_ms = now
+                print('[UART] discarded invalid frame')
+                return
             if frame_type == 0x02 and ((self.CheckCode(buf[start:end - 1]) - buf[start + 8]) & 0xff) != buf[end - 1]:
-                start = self._uart_find_header(start + 1)
-                continue
+                self._uart_rx = bytearray()
+                self._uart_partial_started_ms = None
+                self._uart_quarantine_started_ms = now
+                print('[UART] discarded invalid frame')
+                return
             try:
                 self._process_uart_frame(buf[start:end])
             except Exception as e:
@@ -297,9 +325,41 @@ class AICamera(object):
                     self._send_runtime_uart_error(getattr(self.k210, "mode", DEFAULT_MODE), e)
                 print("[uart_handle]", e)
             start = self._uart_find_header(end)
+            partial_started = None
         self._uart_rx = buf[start:]
+        self._uart_partial_started_ms = partial_started
 
     def _process_uart_frame(self, cmd):
+        if cmd[2] == 0x01 and cmd[3] == 0x01 and cmd[4] == 0xF9 and cmd[5] == 1:
+            # Capability 1 is the canvas; reply without changing the active mode.
+            self.AI_Uart_CMD(0x01, 0x01, 0xF9, [1, 0, cmd[6]])
+            return
+        if cmd[2] in (0x01, 0x02) and cmd[3] in UNSUPPORTED_MODE_IDS:
+            mode = cmd[3]
+            message = 'mode unavailable on XCard'
+            is_init = ((cmd[2] == 0x01 and cmd[4] == 0x01)
+                       or (cmd[2] == 0x02 and cmd[4] == 0x02))
+            if is_init:
+                self._last_init_mode = mode
+                self._last_init_status = 0
+                self._last_init_error = message
+                self._send_uart_error(mode, 0, message)
+                self.AI_Uart_CMD(0x01, 0x01, 0xFD, [mode, 0])
+            else:
+                self._send_runtime_uart_error(0, message)
+            return
+        if cmd[3] == DEFAULT_MODE and cmd[4] == 0xFA:
+            if cmd[2] == 0x01 and cmd[5] == 0x01:
+                # Reject before releasing the active recognition object.
+                self._last_init_mode = DEFAULT_MODE
+                self._last_init_status = 0
+                self._last_init_error = 'Canvas unavailable on XCard'
+                self.AI_Uart_CMD(0x01, 0x01, 0xFD, [DEFAULT_MODE, 0])
+                return
+            if (cmd[2] == 0x01 and cmd[5] == 0x02) or cmd[2] == 0x02:
+                # Mode 0 denotes a control error, not a failed recognition result.
+                self._send_runtime_uart_error(0, 'Canvas unavailable on XCard')
+                return
         if cmd[2] == 0x01 and cmd[3] == 0x01 and cmd[4] == 0xFC:
             mode, nonce = cmd[5], cmd[6]
             if mode == 0:
@@ -324,16 +384,14 @@ class AICamera(object):
         # Only commands that actually initialize a mode are acknowledged.
         mode = None
         if cmd[2] == 0x01:
-            if cmd[3] == 0x01 and cmd[4] == 0xFA and cmd[5] == 0x01:
-                mode = DEFAULT_MODE
-            elif cmd[3] == 0x01 and cmd[4] == FACTORY_MODE and cmd[5] == 0x01:
+            if cmd[3] == 0x01 and cmd[4] == FACTORY_MODE and cmd[5] == 0x01:
                 mode = FACTORY_MODE
-            elif cmd[4] == 0x01 and cmd[3] in (MNIST_MODE, CNN_MNIST_MODE, OBJECT_RECOGNIZATION_MODE, FACE_DETECTION_MODE,
+            elif cmd[4] == 0x01 and cmd[3] in (CNN_MNIST_MODE, OBJECT_RECOGNIZATION_MODE, FACE_DETECTION_MODE,
                     FACE_RECOGNIZATION_MODE, SELF_LEARNING_CLASSIFIER_MODE, COLOE_MODE, QRCODE_MODE,
-                    GUIDEPOST_MODE, TRACK_MODE, COLOR_STATISTICS_MODE, COLOR_EXTRACTO_MODE, APRILTAG_MODE):
+                    TRACK_MODE, COLOR_STATISTICS_MODE, COLOR_EXTRACTO_MODE, APRILTAG_MODE):
                 mode = cmd[3]
-        elif cmd[2] == 0x02 and cmd[4] == 0x02 and cmd[3] in (KPU_MODEL_MODE, KPU_YOLO_MODEL_MODE):
-            mode = cmd[3]
+        elif cmd[2] == 0x02 and cmd[4] == 0x02 and cmd[3] == KPU_MODEL_MODE:
+            mode = KPU_MODEL_MODE
         if mode is None:
             return self.process_cmd(cmd)
 
@@ -385,6 +443,32 @@ class AICamera(object):
         self._send_uart_error(mode, 0, text)
         return True
 
+    @staticmethod
+    def _workspace_path(cmd, feature):
+        if cmd[10] != SLC_WORKSPACE_MARKER:
+            return None
+        if cmd[11] == SLC_WORKSPACE_OFFLINE:
+            workspace = 'offline'
+        elif cmd[11] == SLC_WORKSPACE_CREATIVE:
+            workspace = 'creative'
+        else:
+            raise ValueError('invalid data workspace')
+        if feature == 'slc':
+            return '/flash/xcard_slc_' + workspace + '.classifier'
+        if feature not in ('face', 'color', 'qrcode'):
+            raise ValueError('invalid workspace feature')
+        return '/flash/xcard_' + feature + '_' + workspace + '.txt'
+
+    @staticmethod
+    def _reject_workspace_legacy_path(name):
+        basename = name.replace('\\', '/').split('/')[-1]
+        for workspace in ('offline', 'creative'):
+            for feature in ('face', 'color', 'qrcode'):
+                if basename == 'xcard_' + feature + '_' + workspace + '.txt':
+                    raise ValueError('reserved workspace path')
+            if basename == 'xcard_slc_' + workspace + '.classifier':
+                raise ValueError('reserved workspace path')
+
     def process_cmd(self,cmd):
         CMD = cmd
         if(len(CMD)>0):
@@ -399,12 +483,10 @@ class AICamera(object):
                 elif(CMD[3]==0x01 and CMD[4]==0xFE):
                     print("$$$")
                     self.switcherMode(CMD[5])
-                elif(CMD[3]==0x01 and CMD[4]==0xFA and CMD[5]==0x01):
-                    self.init_canvas()
-                elif(CMD[3]==0x01 and CMD[4]==0xFA and CMD[5]==0x02):
-                    self.clear_canvas()
                 elif(CMD[3]==0x01 and CMD[4]==0xFA and CMD[5]==0x03):
-                    raise RuntimeError('RGB LED unavailable on this hardware')
+                    # RGB is an unsupported control command, not a failure of
+                    # the recognition mode that happens to be running.
+                    self._send_runtime_uart_error(0, 'RGB LED unavailable on this hardware')
                 elif(CMD[3]==0x01 and CMD[4]==0xFA and CMD[5]==0x04):
                     if(CMD[6]==1):
                         self.led.on()
@@ -421,14 +503,9 @@ class AICamera(object):
                 elif(CMD[3]==0x01 and CMD[4]==99 and CMD[5]==0x03):
                     self.k210.sensor_test = True
                 elif(CMD[3]==0x01 and CMD[4]==99 and CMD[5]==0x04):
-                    self.rgb_test(CMD[6],CMD[7],CMD[8])
+                    self._send_runtime_uart_error(0, 'RGB LED unavailable on this hardware')
                 elif(CMD[3]==0x01 and CMD[4]==99 and CMD[5]==0x05):
                     self.led_test()
-                elif(CMD[3]==MNIST_MODE and CMD[4]==0x01):
-                    self.k210.mode = MNIST_MODE
-                    self.mnist = MNIST(sensor=self.sensor,kpu=self.kpu,lcd=self.lcd)
-                elif(CMD[3]==MNIST_MODE and CMD[4]==0x02):
-                    self.k210.flag_mnist_recognize = 1
                 elif(CMD[3]==CNN_MNIST_MODE and CMD[4]==0x01):
                     self.k210.mode = CNN_MNIST_MODE
                     self.cnn_mnist = CNN_MNIST(sensor=self.sensor,kpu=self.kpu,lcd=self.lcd)
@@ -449,11 +526,15 @@ class AICamera(object):
                     _choice=CMD[7]
                     _face_num=CMD[5]
                     _accuracy=CMD[6]
-                    self.fac=Face_recognization(sensor=self.sensor, kpu=self.kpu, lcd=self.lcd, face_num=_face_num, accuracy=_accuracy)
+                    record_path = self._workspace_path(CMD, 'face')
+                    self.fac=Face_recognization(sensor=self.sensor, kpu=self.kpu, lcd=self.lcd, face_num=_face_num, accuracy=_accuracy, record_path=record_path)
                 elif(CMD[3]==0x05 and CMD[4]==0x02):
-                    self.k210.flag_add = 1
-                    self.fac.tmp_num = 0
+                    self.k210.flag_add = 0
+                    self.k210.flag_fac_recognize = 0
+                    self.fac.flag_add = 0
                     self.fac.clear_data()
+                    self.fac.tmp_num = 0
+                    self.k210.flag_add = 1
                 elif(CMD[3]==0x05 and CMD[4]==0x03):
                     if(self.fac.flag_add!=1):
                         self.k210.flag_add = 0
@@ -463,45 +544,51 @@ class AICamera(object):
                     _choice=CMD[7];_class_num=CMD[5];_sample_num=CMD[6]
                     # Older hosts leave the marker empty and retain the historical threshold.
                     _threshold = CMD[8] / 10 if CMD[9] == 0xA5 else 6
-                    self.slc=Self_learning_classifier(sensor=self.sensor, kpu=self.kpu, lcd=self.lcd, class_num=_class_num, sample_num=_sample_num, threshold=_threshold)
+                    storage_path = self._workspace_path(CMD, 'slc')
+                    if storage_path is not None:
+                        if _class_num != 2:
+                            raise ValueError('workspace classifier requires two classes')
+                    self.slc=Self_learning_classifier(sensor=self.sensor, kpu=self.kpu, lcd=self.lcd, class_num=_class_num, sample_num=_sample_num, threshold=_threshold, storage_path=storage_path)
                 elif(CMD[3]==SELF_LEARNING_CLASSIFIER_MODE and CMD[4]==0x02):
                     if(self.slc!=None):
-                        self.slc.flag_add_class = 1
+                        if self.k210.flag_slc_mode_load:
+                            raise RuntimeError('classifier operation pending')
+                        self.slc.start_new_training()
+                        self.k210.flag_slc_recognize = 0
                 elif(CMD[3]==SELF_LEARNING_CLASSIFIER_MODE and CMD[4]==0x03):
                     if(self.slc!=None):
                         if(self.slc.flag_add_class==0 and self.slc.flag_add_sample==0 and self.slc.flag_train==0 and self.k210.flag_slc_mode_load==0):
                             self.k210.flag_slc_recognize = 1
                 elif(CMD[3]==COLOE_MODE and CMD[4]==0x01):
                     self.k210.mode = COLOE_MODE
-                    self.color = Color(sensor=self.sensor,lcd=self.lcd)
+                    record_path = self._workspace_path(CMD, 'color')
+                    self.color = Color(sensor=self.sensor,lcd=self.lcd,record_path=record_path)
                 elif(CMD[3]==COLOE_MODE and CMD[4]==0x02):
+                    self.color.flag_add = 0
+                    self.k210.flag_color_recognize = 0
+                    self.color.clear_data()
                     self.k210.flag_color_add = CMD[5]
                     self.color.flag_add = 1
-                    self.color.clear_data()
                 elif(CMD[3]==COLOE_MODE and CMD[4]==0x03):
                     if(self.color.flag_add==0):
                         self.k210.flag_color_recognize = 1
                 elif(CMD[3]==QRCODE_MODE and CMD[4]==0x01):
                     self.k210.mode = QRCODE_MODE
-                    self.qrcode = QRCode(sensor=self.sensor,lcd=self.lcd)
+                    record_path = self._workspace_path(CMD, 'qrcode')
+                    self.qrcode = QRCode(sensor=self.sensor,lcd=self.lcd,record_path=record_path)
                 elif(CMD[3]==QRCODE_MODE and CMD[4]==0x02):
+                    self.qrcode.flag_add = 0
+                    self.k210.flag_qrcode_recognize = 0
+                    self.qrcode.clear_data()
                     self.k210.flag_qrcode_add = CMD[5]
                     self.qrcode.flag_add = 1
-                    self.qrcode.clear_data()
                 elif(CMD[3]==QRCODE_MODE and CMD[4]==0x03):
                     if(self.qrcode.flag_add==0):
                         self.k210.flag_qrcode_recognize = 1
-                elif(CMD[3]==GUIDEPOST_MODE and CMD[4]==0x01):
-                    self.k210.mode = GUIDEPOST_MODE
-                    self.guidepost = Guidepost(sensor=self.sensor,kpu=self.kpu,lcd=self.lcd)
-                elif(CMD[3]==GUIDEPOST_MODE and CMD[4]==0x02):
-                    self.k210.flag_guidepost_recognize = 1
-                elif(CMD[3]==KPU_MODEL_MODE and CMD[4]==0x01):
-                    pass
-                elif(CMD[3]==KPU_MODEL_MODE and CMD[4]==0x03):
+                elif(CMD[3]==KPU_MODEL_MODE and CMD[4]==0x03 and self.kpu_model!=None):
                     self.k210.flag_kpu_recognize = 1
                 elif(CMD[3]==TRACK_MODE and CMD[4]==0x01):
-                    self.change_camera(_framesize=self._framesize,_pixformat=self._pixformat,_w=self._w,_h=self._h,_vflip=self._vflip,_hmirror=self._hmirror,_brightness=self._brightness,_contrast=self._contrast,_saturation=self._saturation,_gain=self._gain,_whitebal=self._whitebal)
+                    self.change_camera(_framesize=self._framesize,_pixformat=self._pixformat,_w=self._w,_h=self._h,_vflip=self._vflip,_hmirror=self._hmirror,_brightness=self._brightness,_contrast=self._contrast,_saturation=self._saturation,_gain=self._gain,_whitebal=self._whitebal,_freq=self._freq,_dual_buff=bool(self._dual_buff))
                     self.track = Track(lcd=self.lcd,sensor=self.sensor)
                     self.k210.mode = TRACK_MODE
                 elif(CMD[3]==TRACK_MODE and CMD[4]==0x02 and self.track!=None):
@@ -539,26 +626,41 @@ class AICamera(object):
                     self.k210.flag_apriltag_recognize = 1                  
                 elif(CMD[3]==APRILTAG_MODE and CMD[4]==0x03):
                     self.apriltag.set_families(int(CMD[5]))     
-                elif(CMD[3]==KPU_YOLO_MODEL_MODE and CMD[4]==0x03):
-                    self.k210.flag_kpu_yolol_recognize = 1                                       
             elif(CMD[2]==0x02):
-                if(CMD[3]==SELF_LEARNING_CLASSIFIER_MODE and CMD[4]==0x04):
+                if(CMD[3]==KPU_MODEL_MODE and CMD[4]==0x02):
+                    str_temp = bytes(CMD[9:-1])
+                    data = str(str_temp.decode('UTF-8','ignore')).split('|')
+                    if len(data) != 3:
+                        raise ValueError('invalid built-in KPU model parameters')
+                    try:
+                        requested_model_addr = int(data[0], 0)
+                    except ValueError:
+                        requested_model_addr = int(data[0], 10)
+                    if requested_model_addr != BUILTIN_TARGET_MODEL_ADDR:
+                        raise ValueError('XCard KPU mode requires built-in model 0xC50000')
+                    width, height = int(data[1]), int(data[2])
+                    if not (1 <= width <= 320 and 1 <= height <= 240):
+                        raise ValueError('invalid built-in KPU model window')
+                    print('[KPU built-in model] fruit sorting at 0xC50000')
+                    self.k210.mode = KPU_MODEL_MODE
+                    self.kpu_model = KPU_KMODEL(
+                        sensor=self.sensor, kpu=self.kpu, lcd=self.lcd,
+                        width=width, height=height,
+                    )
+                elif(CMD[3]==SELF_LEARNING_CLASSIFIER_MODE and CMD[4]==0x04):
                     str_temp = bytes(CMD[9:-1])
                     mode_name = str(str_temp.decode('UTF-8','ignore'))
-                    self.k210.slc_mode_name = mode_name
+                    if self.slc.storage_path is None:
+                        self._reject_workspace_legacy_path(mode_name)
+                    self.k210.slc_mode_name = self.slc.storage_path or mode_name
                     self.k210.flag_slc_mode_save = 1
                 elif(CMD[3]==SELF_LEARNING_CLASSIFIER_MODE and CMD[4]==0x05):
                     str_temp = bytes(CMD[9:-1])
                     mode_name = str(str_temp.decode('UTF-8','ignore'))
-                    self.k210.slc_lode_mode_name = mode_name
+                    if self.slc.storage_path is None:
+                        self._reject_workspace_legacy_path(mode_name)
+                    self.k210.slc_lode_mode_name = self.slc.storage_path or mode_name
                     self.k210.flag_slc_mode_load = 1
-                elif(CMD[3]==KPU_MODEL_MODE and CMD[4]==0x02):
-                    str_temp = bytes(CMD[9:-1])
-                    _str = str(str_temp.decode('UTF-8','ignore'))
-                    data = _str.split("|")
-                    print(data)
-                    self.k210.mode = KPU_MODEL_MODE
-                    self.kpu_model = KPU_KMODEL(sensor=self.sensor,kpu=self.kpu,lcd=self.lcd,model=data[0],width=int(data[1]),height=int(data[2]))
                 elif(CMD[3]==TRACK_MODE and CMD[4]==0x03):
                     time.sleep(0.05)
                     str_temp = bytes(CMD[9:-1])
@@ -573,61 +675,31 @@ class AICamera(object):
                     str_temp = bytes(CMD[9:-1])
                     _str = str(str_temp.decode('UTF-8','ignore'))
                     data = _str.split("|")
-                    self._choice=CMD[5]
-                    if(int(data[0])==1):
-                        self._framesize=sensor.QVGA
-                    elif(int(data[0])==2):
-                        self._framesize=sensor.QQVGA
-                    elif(int(data[0])==3):
-                        self._framesize=sensor.QQQVGA
-                    elif(int(data[0])==4):
-                        self._framesize=sensor.QQQQVGA
-                    else:
-                        self._framesize=sensor.QVGA
-
-                    if(int(data[1])==1):
-                        self._pixformat=sensor.RGB565
-                    elif(int(data[1])==2):
-                        self._pixformat=sensor.GRAYSCALE
-                    self._hmirror=int(data[2])
-                    self._vflip=int(data[3])
-                    self._brightness=int(data[4])
-                    self._contrast=int(data[5])
-                    self._saturation=int(data[6])
-                    self._gain=int(data[7])
-                    self._whitebal=int(data[8])
-                    self._w=int(data[9])
-                    self._h=int(data[10])
-                    self._freq=int(data[11])
-                    self._dual_buff=int(data[12])
-                elif(CMD[3]==VIDEO_MODE and CMD[4]==0x01):
-                    str_temp = bytes(CMD[9:-1])
-                    _str = str(str_temp.decode('UTF-8','ignore'))
-                    data = _str.split("|")
-                    print(data)
-                    choice=CMD[5]
-                    quality=CMD[6]
-                    self.record(path=data[0], interval=int(data[1]), quality=quality, width=int(data[2]), height=int(data[3]), duration=int(data[4]))
-                elif(CMD[3]==KPU_YOLO_MODEL_MODE and CMD[4]==0x02):
-                    str_temp = bytes(CMD[9:-1])
-                    _str = str(str_temp.decode('UTF-8','ignore'))
-                    data = _str.split("|")
-                    print(data)
-                    print('KPU_YOLO_KMODEL')
-                    self.k210.mode = KPU_YOLO_MODEL_MODE
-                    self.kpu_yolo_model = KPU_YOLO_KMODEL(sensor=self.sensor,kpu=self.kpu,lcd=self.lcd,model=data[0],width=int(data[1]),height=int(data[2]),anchors=eval(data[3]))
-                elif(CMD[3]==DEFAULT_MODE and CMD[4]==0xFA):
-                    str_temp = bytes(CMD[9:-1])
-                    _str = str(str_temp.decode('UTF-8','ignore'))
-                    data = eval(_str)
-                    print(data)
-
-                    scale = CMD[5]
-                    x = data[0]
-                    y = data[1]
-                    # txt = data[2]
-                    txt = bytes(str(data[2]),'utf-8')
-                    self.canvas_txt(txt,scale,x,y)
+                    try:
+                        if len(data) != 13:
+                            raise ValueError('invalid sensor configuration')
+                        values = [int({'True': '1', 'False': '0'}.get(value, value)) for value in data]
+                        freq, dual = values[11], values[12]
+                        # Old K210 Blockly programs reversed these two values.
+                        if freq in (0, 1) and dual > 1:
+                            freq, dual = dual, freq
+                        if freq <= 1 or freq > 0x7fffffff:
+                            raise ValueError('invalid sensor frequency')
+                        if dual not in (0, 1):
+                            raise ValueError('invalid dual buffer setting')
+                        if dual:
+                            raise ValueError('dual buffer unavailable on XCard')
+                        framesize = {1: sensor.QVGA, 2: sensor.QQVGA,
+                                     3: sensor.QQQVGA, 4: sensor.QQQQVGA}.get(values[0], sensor.QVGA)
+                        pixformat = {1: sensor.RGB565, 2: sensor.GRAYSCALE}.get(values[1], self._pixformat)
+                    except (ValueError, TypeError) as e:
+                        self._send_runtime_uart_error(0, str(e))
+                        return
+                    self._choice = CMD[5]
+                    self._framesize, self._pixformat = framesize, pixformat
+                    (self._hmirror, self._vflip, self._brightness, self._contrast,
+                     self._saturation, self._gain, self._whitebal, self._w, self._h) = values[2:11]
+                    self._freq, self._dual_buff = freq, dual
                 elif(CMD[3]==FACTORY_MODE and CMD[4]==0x01):
                     str_temp = bytes(CMD[9:-1])
                     _str = str(str_temp.decode('UTF-8','ignore'))
@@ -669,18 +741,6 @@ class AICamera(object):
                             self.AI_Uart_CMD(0x01, CNN_MNIST_MODE, 0x02, [0xff])
                         else:
                             self.AI_Uart_CMD(0x01, CNN_MNIST_MODE, 0x02, [digit, score])
-                elif(self.k210.mode==MNIST_MODE and self.mnist!=None):
-                    if(self.k210.flag_mnist_recognize):
-                        time.sleep_ms(5)
-                        tmp = self.mnist.recognize()
-                        if(tmp==None):
-                            self.AI_Uart_CMD(0x01,0x02,0x02,cmd_data=[0xff])
-                        elif(tmp[0]==None):
-                            self.AI_Uart_CMD(0x01,0x02,0x02,cmd_data=[0xff])
-                        else:
-                            classid,value = tmp
-                            self.AI_Uart_CMD(0x01,0x02,0x02,cmd_data=[classid,value])
-                        # self.k210.flag_mnist_recognize = 0
                 elif(self.k210.mode==OBJECT_RECOGNIZATION_MODE and self.yolo_detect!=None):
                     if(self.k210.flag_yolo_recognize):
                         time.sleep_ms(10)
@@ -691,6 +751,15 @@ class AICamera(object):
                             classid,value,objnum = tmp
                             self.AI_Uart_CMD(0x01,0x03,0x02,cmd_data=[classid,value,objnum])
                         # self.k210.flag_yolo_recognize = 0
+                elif(self.k210.mode==KPU_MODEL_MODE and self.kpu_model!=None):
+                    if(self.k210.flag_kpu_recognize):
+                        result = self.kpu_model.recognize()
+                        if result is None or result[0] is None:
+                            self.AI_Uart_CMD(0x01, KPU_MODEL_MODE, 0x03, cmd_data=[0xff])
+                        else:
+                            model_id, score = result
+                            self.AI_Uart_CMD(0x01, KPU_MODEL_MODE, 0x03,
+                                             cmd_data=[model_id, score])
                 elif(self.k210.mode==FACE_DETECTION_MODE):
                     if(self.k210.flag_face_detection):
                         time.sleep_ms(10)
@@ -710,30 +779,38 @@ class AICamera(object):
                         self.fac.add_face()
                     if(self.k210.flag_fac_recognize):
                         time.sleep_ms(10)
-                        tmp = self.fac.face_recognize()
-                        if(tmp==None):
-                            self.AI_Uart_CMD(0x01,0x05,0x03,cmd_data=[0xff])
-                        elif(tmp[0]==None):
-                            self.AI_Uart_CMD(0x01,0x05,0x03,cmd_data=[0xff])
+                        result_status, face_id, similarity = self.fac.face_recognize()
+                        if result_status == FACE_RESULT_NO_FACE:
+                            result_data = [FACE_RESULT_NO_FACE]
+                        elif result_status == FACE_RESULT_UNREGISTERED:
+                            result_data = [FACE_RESULT_UNREGISTERED, int(similarity)]
+                        elif result_status == FACE_RESULT_REGISTERED:
+                            result_data = [FACE_RESULT_REGISTERED, int(face_id), int(similarity)]
                         else:
-                            res,max_score = tmp
-                            self.AI_Uart_CMD(0x01,0x05,0x03,cmd_data=[int(res),int(max_score)])
+                            raise ValueError('invalid face recognition result status')
+                        self.AI_Uart_CMD(0x01, 0x05, 0x03, cmd_data=result_data)
                         # self.k210.flag_fac_recognize = 0
                 elif(self.k210.mode==SELF_LEARNING_CLASSIFIER_MODE):
                     if(self.k210.flag_slc_mode_load):
                         if(self.slc!=None):
                             if(self.slc.flag_add_class==0 and self.slc.flag_add_sample==0 and self.slc.flag_train==0 and self.k210.flag_slc_mode_save == 0):
-                                self.slc.load_classifier(self.k210.slc_lode_mode_name)
                                 self.k210.flag_slc_mode_load = 0
+                                if not self.slc.load_classifier(self.k210.slc_lode_mode_name):
+                                    raise OSError('classifier file not found')
                     if(self.slc.flag_add_class):
                         self.slc.add_class_img()
                     elif(self.slc.flag_add_sample):
                         self.slc.add_sample_img()
                     elif(self.slc.flag_train):
+                        save_path = None
+                        if self.slc.storage_path is None and self.k210.flag_slc_mode_save:
+                            save_path = self.k210.slc_mode_name
+                        self.k210.flag_slc_mode_save = 0
                         self.slc.train()
-                        if(self.k210.flag_slc_mode_save):
-                             self.slc.save_classifier(self.k210.slc_mode_name)
-                             self.k210.flag_slc_mode_save = 0
+                        if save_path is not None:
+                            self.slc.save_classifier(save_path)
+                        elif self.slc.storage_path is not None:
+                            self.AI_Uart_CMD(0x01, 0x06, 0x04, [1])
                     elif(self.k210.flag_slc_recognize):
                         tmp= self.slc.predict()
                         if(tmp==None):
@@ -767,25 +844,6 @@ class AICamera(object):
                             id,info = tmp
                             self._send_qrcode_result(id, info)
                         # self.k210.flag_qrcode_recognize=0
-                elif(self.k210.mode==GUIDEPOST_MODE and self.guidepost!=None):
-                    if(self.k210.flag_guidepost_recognize):
-                        tmp = self.guidepost.recognize()
-                        if(tmp==None):
-                            self.AI_Uart_CMD(0x01,0x0a,0x02,cmd_data=[0xff])
-                        elif(tmp[0]==None):
-                            self.AI_Uart_CMD(0x01,0x0a,0x02,cmd_data=[0xff])
-                        else:
-                            id,value = tmp
-                            self.AI_Uart_CMD(0x01,0x0a,0x02,cmd_data=[id,value])
-                        # self.k210.flag_guidepost_recognize = 0
-                elif(self.k210.mode==KPU_MODEL_MODE and self.kpu_model!=None):
-                    if(self.k210.flag_kpu_recognize):
-                        id,value = self.kpu_model.recognize()
-                        if(id==None):
-                            self.AI_Uart_CMD(0x01,0x0b,0x03,cmd_data=[0xff])
-                        else:
-                            self.AI_Uart_CMD(0x01,0x0b,0x03,cmd_data=[id,value])
-                        # self.k210.flag_kpu_recognize = 0
                 elif(self.k210.mode==TRACK_MODE and self.track!=None):
                     if(self.k210.flag_track_recognize):
                         tmp = self.track.recognize()
@@ -823,13 +881,6 @@ class AICamera(object):
                             _str=tag_family+'|'+tag_id
                             self.AI_Uart_CMD_String(cmd=0x0f,cmd_type=0x02,str_buf=_str)
                         # self.k210.flag_apriltag_recognize=0
-                elif(self.k210.mode==KPU_YOLO_MODEL_MODE and self.kpu_yolo_model!=None):
-                    if(self.k210.flag_kpu_yolol_recognize):
-                        id,value = self.kpu_yolo_model.recognize()
-                        if(id==None):
-                            self.AI_Uart_CMD(0x01,0x10,0x03,cmd_data=[0xff])
-                        else:
-                            self.AI_Uart_CMD(0x01,0x10,0x03,cmd_data=[id,value])
                 elif(self.k210.mode==FACTORY_MODE):
                     time.sleep_ms(15)
                     self.button_update_status()
@@ -858,21 +909,18 @@ class AICamera(object):
         machine.reset()
     
     _MODE_OBJECTS = {
-        MNIST_MODE: "mnist",
         CNN_MNIST_MODE: "cnn_mnist",
         OBJECT_RECOGNIZATION_MODE: "yolo_detect",
+        KPU_MODEL_MODE: "kpu_model",
         FACE_DETECTION_MODE: "face_detect",
         FACE_RECOGNIZATION_MODE: "fac",
         SELF_LEARNING_CLASSIFIER_MODE: "slc",
         COLOE_MODE: "color",
         QRCODE_MODE: "qrcode",
-        GUIDEPOST_MODE: "guidepost",
-        KPU_MODEL_MODE: "kpu_model",
         TRACK_MODE: "track",
         COLOR_STATISTICS_MODE: "color_statistics",
         COLOR_EXTRACTO_MODE: "color_ex",
         APRILTAG_MODE: "apriltag",
-        KPU_YOLO_MODEL_MODE: "kpu_yolo_model",
     }
 
     def _release_mode_objects(self):
@@ -891,8 +939,7 @@ class AICamera(object):
                     release()
             except Exception as e:
                 print("[switcherMode] release", name, e)
-                if name in ("mnist", "cnn_mnist", "yolo_detect", "face_detect", "fac", "slc",
-                            "guidepost", "kpu_model", "kpu_yolo_model"):
+                if name in ("cnn_mnist", "yolo_detect", "face_detect", "fac", "slc", "kpu_model"):
                     failed = True
         if failed:
             self._mode_release_failed = True
@@ -921,10 +968,11 @@ class AICamera(object):
         finally:
             self.k210.sw_lock = False
 
-        try:
-            self.lcd.draw_string(0, 225, 'switcher mode', lcd.WHITE, lcd.BLUE)
-        except Exception as e:
-            print("[switcherMode] display", e)
+        if current_mode != DEFAULT_MODE:
+            try:
+                self.lcd.draw_string(0, 225, 'switcher mode', lcd.WHITE, lcd.BLUE)
+            except Exception as e:
+                print("[switcherMode] display", e)
         return True
 
     def change_camera(self,_framesize=sensor.QVGA,_pixformat=sensor.RGB565,_w=320,_h=240,_vflip=0,_hmirror=0,_brightness=0,_contrast=0,_saturation=0,_gain=0,_whitebal=0,_freq=24000000,_dual_buff=False):
@@ -949,82 +997,6 @@ class AICamera(object):
         self.sensor.run(1)
         time.sleep(0.1)
 
-    def record(self, path="/sd/capture.avi", interval=100000, quality=50, width=320, height=240, duration=10):
-        # self.lcd.init(freq=15000000, invert=1)
-        self.sensor.reset()
-        self.sensor.set_pixformat(sensor.RGB565)
-        self.sensor.set_framesize(sensor.QVGA)
-        self.sensor.set_windowing((width, height))
-      
-        self.sensor.run(1)
-        self.sensor.skip_frames(30) 
-
-        v = video.open(path, audio=False, record=True, interval=interval, quality=quality, width=width, height=height)
-
-        fm.register(13, fm.fpioa.GPIOHS0, force=True)
-        key = GPIO(GPIO.GPIOHS0, GPIO.PULL_UP)
- 
-        while True:
-            time.sleep_ms(20)
-            img = self.sensor.snapshot()
-            Draw_CJK_String('按S1键开始录制', 40, 5, img, color=(0, 255, 0))
-            self.lcd.display(img)
-            if key.value() == 0:
-                time.sleep_ms(30)
-                if key.value() == 0:
-                    Draw_CJK_String('开始录制', 40, 20, img, color=(0, 255, 0))
-                    self.lcd.display(img)
-                    time.sleep_ms(500)
-                    break
-
-        for i in range(int(duration*1000000/interval)):
-            img = self.sensor.snapshot()
-            self.lcd.display(img)
-            img_len = v.record(img)
-
-        print("record_finish")
-        v.record_finish()
-        v.__del__()
-        gc.collect()
-        self.lcd.clear()
-        print(path)
-        print(v)
-        return path
-
-
-    def play(self, path="/sd/capture.avi"):
-        # play avi
-        self.lcd.init(freq=15000000, invert=1)
-        v = video.open(path)
-        print(path)
-        v.volume(50)
-        while True:
-            if v.play() == 0:
-                # print("play end")
-                break
-
-        print("play finish")
-        v.__del__()
-        gc.collect()
-        self.lcd.clear()
-    
-    def init_canvas(self):
-        self.img =  image.Image('/flash/white240.jpg', copy_to_fb=True)
-        self.lcd.display(self.img)
-        # self.img =  image.Image().invert()
-    
-    def clear_canvas(self):
-        self.img =  image.Image('/flash/white240.jpg', copy_to_fb=True)
-        self.lcd.display(self.img)
-        # self.lcd.clear(lcd.WHITE)
- 
-    def canvas_txt(self,txt,scale,x,y):
-        # Draw_CJK_String(txt, x, y, self.img, color=(0, 0, 0))
-        image.font_load(image.UTF8,16,16,0x645000)
-        self.img.draw_string(x,y,txt,color=(0,0,0),scale=scale,x_spacing=2,mono_space=1)
-        image.font_free()
-        self.lcd.display(self.img)
-    
     def sd_test(self):
         import os
         flag = False

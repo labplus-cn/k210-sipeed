@@ -174,7 +174,7 @@ class ModeInitTests(unittest.TestCase):
                 self.assertEqual(camera.responses[-1][2:8], bytes((1, 1, 0xFD, 4, 0, 12)))
 
     def test_corrupted_string_frame_is_skipped_and_next_frame_processed(self):
-        for board in BOARDS:
+        for board in ('labplus_owl_2024',):
             with self.subTest(board=board):
                 camera, env = load_camera(board)
                 loaded = []
@@ -187,7 +187,7 @@ class ModeInitTests(unittest.TestCase):
                 self.assertEqual(loaded, ["good"])
 
     def test_custom_model_string_init_ack(self):
-        for board in BOARDS:
+        for board in ('labplus_owl_2024',):
             with self.subTest(board=board):
                 camera, env = load_camera(board)
                 env["KPU_KMODEL"] = lambda **kwargs: SimpleNamespace()

@@ -6,11 +6,16 @@ import os
 from display import Draw_CJK_String
 
 class Self_learning_classifier(object):
-  def __init__(self, kpu=None, lcd=None, sensor=None, class_num=1, sample_num=5, threshold=6):
+  def __init__(self, kpu=None, lcd=None, sensor=None, class_num=1, sample_num=5, threshold=6, storage_path=None):
     try:
+        self.model = None
+        self.classifier = None
+        self.storage_path = storage_path
         self.model_addr = 0x850000
         self.class_num = class_num
         self.sample_num = sample_num
+        self.requested_class_num = class_num
+        self.requested_sample_num = sample_num
         self.threshold = threshold
         self.sensor = sensor
         self.kpu = kpu
@@ -39,6 +44,9 @@ class Self_learning_classifier(object):
         self.class_img_num = 0
         self.sample_img_num = 0
 
+        # A selected workspace resumes its own saved classifier, when present.
+        if self.storage_path is not None and self._classifier_exists(self.storage_path):
+            self.load_classifier(self.storage_path)
         self.kpu.memtest()
     except Exception:
         try:
@@ -49,6 +57,19 @@ class Self_learning_classifier(object):
         raise
     
   # snapshot every class
+  def start_new_training(self):
+    if self.flag_add_class or self.flag_add_sample or self.flag_train:
+        raise RuntimeError('classifier training already in progress')
+    if self.storage_path is not None:
+        # A loaded classifier contains the previous samples. Start a fresh
+        # classifier while retaining its saved file until training completes.
+        self.classifier = None
+        gc.collect()
+        self.class_num = self.requested_class_num
+        self.sample_num = self.requested_sample_num
+        self.classifier = self.kpu.classifier(self.model, self.class_num, self.sample_num)
+    self.flag_add_class = 1
+
   def add_class_img(self):
     self.flag_add_class = 1
     self.flag_add_sample = 0
@@ -96,6 +117,8 @@ class Self_learning_classifier(object):
   def train(self):
     self.classifier.train()
     self.flag_train=0
+    if self.storage_path is not None:
+      self.save_classifier(self.storage_path)
 
   def predict(self):
     gc.collect()
@@ -123,34 +146,40 @@ class Self_learning_classifier(object):
     self.lcd.display(self.img)
     time.sleep_ms(1500)
 
+  def _classifier_exists(self, name):
+    if not name.startswith('/flash/'):
+      return False
+    return name[7:] in os.listdir('/flash')
+
   def load_classifier(self, name="classes.classifier"):
-    file_exit = False
-    for v in os.listdir('/flash'):
-      if name == '/flash/'+v:
-        file_exit = True
-    
-    if file_exit:
-      try:
-        del self.classifier
-      except:
-        print("del model fail")
+    if self._classifier_exists(name):
+      self.classifier = None
       gc.collect()
       self.classifier, self.class_num, self.sample_num = self.kpu.classifier.load(self.model, name)
+      if self.storage_path is not None and self.class_num != 2:
+        raise ValueError('saved workspace classifier is not binary')
       self.img = self.sensor.snapshot()
       Draw_CJK_String('载入已保存模型', 40, 40, self.img, color=(0, 200, 0))
       self.lcd.display(self.img)
       time.sleep_ms(1500)
+      return True
     else:
       self.img = self.sensor.snapshot()
       Draw_CJK_String('模型文件不存在', 40, 40, self.img, color=(180, 0, 0))
       self.lcd.display(self.img)
       time.sleep_ms(1500)
+      return False
   
   def __del__(self):
+    if getattr(self, "classifier", None) is not None:
+        # Native classifier objects have a GC finaliser; do not call it twice.
+        self.classifier = None
+        gc.collect()
     task = getattr(self, "model", None)
     if task is not None:
-        self.model = None
         self.kpu.deinit(task)
+        self.model = None
+    self.img = None
 
 
   def change_camera(self):

@@ -6,7 +6,8 @@ from fpioa_manager import fm
 from display import Draw_CJK_String
 
 class QRCode(object):
-    def __init__(self, lcd=None, sensor=None):
+    def __init__(self, lcd=None, sensor=None, record_path=None):
+        self.record_path = record_path or '/flash/_qrcode_record.txt'
         self.lcd = lcd
         self.sensor = sensor
         self.QRCodeName = []
@@ -99,7 +100,7 @@ class QRCode(object):
     
         #保存数据
     def save_data(self, record):
-        with open("/flash/_qrcode_record.txt", "a") as f:
+        with open(self.record_path, "a") as f:
             f.write(str(record))
             f.write("\n")
             f.close()
@@ -107,7 +108,7 @@ class QRCode(object):
     #载入数据
     def load_data(self):
         if(self.qrcode_file_exits):
-            with open("/flash/_qrcode_record.txt", "r") as f:
+            with open(self.record_path, "r") as f:
                 while(1):
                     line = f.readline()
                     if not line:
@@ -120,18 +121,19 @@ class QRCode(object):
     def init_data(self):
         import os
         for v in os.listdir('/flash'):
-            if v == '_qrcode_record.txt':
+            if v == self.record_path.rsplit('/', 1)[-1]:
                 self.qrcode_file_exits = 1
     
         if(self.qrcode_file_exits==0):
-            with open("/flash/_qrcode_record.txt", "w") as f:
+            with open(self.record_path, "w") as f:
                 f.close()
 
     #清空数据
     def clear_data(self):
-        self.QRCodeName = []
-        with open("/flash/_qrcode_record.txt", "w") as f:
+        with open(self.record_path, "w") as f:
             f.close()
+        self.QRCodeName = []
+        self.index = -1
         time.sleep_ms(3)
 
 class Apriltag(object):

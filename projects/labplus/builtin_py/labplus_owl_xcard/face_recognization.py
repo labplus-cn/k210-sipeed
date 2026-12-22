@@ -8,9 +8,14 @@ import gc
 from fpioa_manager import fm
 from display import Draw_CJK_String
 
+FACE_RESULT_NO_FACE = 0x00
+FACE_RESULT_UNREGISTERED = 0x01
+FACE_RESULT_REGISTERED = 0x02
+
 class Face_recognization(object):
-    def __init__(self, sensor=None, kpu=None, lcd=None, task_fd=0x300000, task_ld=0x380000, task_fe=0x3d0000, face_num=1, accuracy=80):
+    def __init__(self, sensor=None, kpu=None, lcd=None, task_fd=0x300000, task_ld=0x380000, task_fe=0x3d0000, face_num=1, accuracy=80, record_path=None):
         try:
+            self.record_path = record_path or '/flash/_face_record_ftrs.txt'
             self.kpu = kpu
             self.lcd = lcd
             self.sensor = sensor
@@ -122,6 +127,7 @@ class Face_recognization(object):
         self.clock.tick()
         code = self.kpu.run_yolo2(self.task_fd, img)
         Draw_CJK_String('按S1键添加人脸数据', 40, 5, img, color=(0, 255, 0))
+        Draw_CJK_String('检测中', 40, 20, img, color=(0, 255, 0))
         
         if code:
             for i in code:
@@ -156,6 +162,7 @@ class Face_recognization(object):
                 # 4、calculate face feature vector
                 fmap = self.kpu.forward(self.task_fe, self.img_face)
                 feature = self.kpu.face_encode(fmap[:])
+                Draw_CJK_String('未标注', 40, 20, img, color=(255, 0, 0))
                 # 5、人脸数据存入库中
                 if self.key.value() == 0:
                     time.sleep_ms(30)
@@ -163,7 +170,7 @@ class Face_recognization(object):
                         self.record_ftr = feature
                         self.record_ftrs.append(self.record_ftr)
                         self.save_data(self.record_ftr)
-                        Draw_CJK_String('添加人脸数据, id={0}'.format(self.tmp_num), 40, 20, img, color=(0, 255, 0))
+                        Draw_CJK_String('已标注', 40, 20, img, color=(0, 255, 0))
                         self.lcd.display(img)
                         time.sleep(3)
                         self.tmp_num = self.tmp_num + 1
@@ -180,9 +187,9 @@ class Face_recognization(object):
         Draw_CJK_String('识别中...', 40, 5, img, color=(0, 255, 0))
         self.clock.tick()
         code = self.kpu.run_yolo2(self.task_fd, img)
-      
-        res =  None
-        max_score = 0
+        result_status = FACE_RESULT_NO_FACE
+        face_id = None
+        max_score = None
         if code:
             for i in code:
                 gc.collect()
@@ -230,16 +237,18 @@ class Face_recognization(object):
                 if max_score > self.accuracy:  # 最大相似度值大于给定阈值
                     a = img.draw_string(i.x(), i.y(), ("%s :%2.1f" % (
                         self.names[index], max_score)), color=(0, 255, 0), scale=2)
-                    res = index
+                    result_status = FACE_RESULT_REGISTERED
+                    face_id = index
                 else:
                     a = img.draw_string(i.x(), i.y(), ("X :%2.1f" % (
                         max_score)), color=(255, 0, 0), scale=2)
+                    result_status = FACE_RESULT_UNREGISTERED
                 break 
             # fps = self.clock.fps()
             # print("%2.1f fps" % fps)
         a = self.lcd.display(img)
         gc.collect()    
-        return res,max_score # 如果图片跟人脸库中对应人脸相似度大于阈值，返回对应人脸索引号，否则返回None
+        return result_status, face_id, max_score
 
     def change_camera(self):
         try:
@@ -261,7 +270,7 @@ class Face_recognization(object):
 
     #保存数据
     def save_data(self, record_ftr):
-        with open("/flash/_face_record_ftrs.txt", "a") as f:
+        with open(self.record_path, "a") as f:
             f.write(str(record_ftr))
             f.write("\n")
             f.close()
@@ -269,7 +278,7 @@ class Face_recognization(object):
     #载入数据
     def load_data(self):
         if(self.feature_file_exits):
-            with open("/flash/_face_record_ftrs.txt", "rb") as f:
+            with open(self.record_path, "rb") as f:
                 while(1):
                     line = f.readline()
                     if not line:
@@ -283,19 +292,19 @@ class Face_recognization(object):
         import os
         self.feature_file_exits = 0
         for v in os.listdir('/flash'):
-            if v == '_face_record_ftrs.txt':
+            if v == self.record_path.rsplit('/', 1)[-1]:
                 self.feature_file_exits = 1
     
         if(self.feature_file_exits==0):
-            with open("/flash/_face_record_ftrs.txt", "w") as f:
+            with open(self.record_path, "w") as f:
                 f.close()
 
     #清空数据
     def clear_data(self):
+        with open(self.record_path, "w") as f:
+            f.close()
         self.record_ftr = []
         self.record_ftrs = []
-        with open("/flash/_face_record_ftrs.txt", "w") as f:
-            f.close()
         time.sleep_ms(5)
 
     def __del__(self):
