@@ -27,11 +27,11 @@ def load_model(board, filename, name):
 
 class RuntimeErrorTests(unittest.TestCase):
     def test_model_errors_propagate_instead_of_empty_results(self):
-        cases = (('self_learning_classifier.py', 'Self_learning_classifier'),
-                 ('qrcode.py', 'Apriltag'), ('color.py', 'Color_Extractor'))
+        cases = (('self_learning_classifier.py', 'Self_learning_classifier'),)
         for board in BOARDS:
             board_cases = cases
             if board != 'labplus_owl_xcard':
+                board_cases += (('color.py', 'Color_Extractor'), ('qrcode.py', 'Apriltag'))
                 board_cases += (('guidepost.py', 'Guidepost'),
                                 ('kpu_kmodel.py', 'KPU_YOLO_KMODEL'))
             for filename, name in board_cases:
@@ -96,11 +96,12 @@ class RuntimeErrorTests(unittest.TestCase):
                     yolo.lcd = SimpleNamespace(display=lambda image: None)
                     yolo.task = None
                     self.assertEqual(yolo.recognize(), (None, None))
-                tag = load_model(board, 'qrcode.py', 'Apriltag')
-                tag.sensor = SimpleNamespace(snapshot=lambda: SimpleNamespace(find_apriltags=lambda **kw: []))
-                tag.lcd = SimpleNamespace(display=lambda image: None)
-                tag.tag_families = 0
-                self.assertEqual(tag.recognize(), (None, None))
+                if board != 'labplus_owl_xcard':
+                    tag = load_model(board, 'qrcode.py', 'Apriltag')
+                    tag.sensor = SimpleNamespace(snapshot=lambda: SimpleNamespace(find_apriltags=lambda **kw: []))
+                    tag.lcd = SimpleNamespace(display=lambda image: None)
+                    tag.tag_families = 0
+                    self.assertEqual(tag.recognize(), (None, None))
 
     def test_runtime_error_clears_current_result_and_preserves_diagnostic(self):
         for board in BOARDS:
@@ -183,7 +184,8 @@ class RuntimeErrorTests(unittest.TestCase):
         for board in BOARDS:
             board_modes = modes
             if board == 'labplus_owl_xcard':
-                board_modes = tuple(item for item in modes if item[0] not in (2, 10, 11, 16))
+                board_modes = tuple(item for item in modes
+                                    if item[0] not in (2, 8, 10, 11, 12, 13, 14, 15, 16))
             for mode, camera_attr, host_attr, flag in board_modes:
                 with self.subTest(board=board, mode=mode):
                     host, camera, _, _, _ = pair(board)

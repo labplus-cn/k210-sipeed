@@ -25,9 +25,85 @@ def classifier_class(files):
 
 
 class WorkspaceTests(unittest.TestCase):
+    def test_face_registration_shows_one_status_and_rejects_duplicate(self):
+        source = PROJECT / 'builtin_py' / 'labplus_owl_xcard' / 'face_recognization.py'
+        tree = ast.parse(source.read_text(encoding='utf-8'))
+        node = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'Face_recognization')
+        messages, stored = [], []
+        env = {'gc': gc, 'time': SimpleNamespace(sleep_ms=lambda _: None, sleep=lambda _: None),
+               'Draw_CJK_String': lambda text, *a, **kw: messages.append(text),
+               'image': SimpleNamespace(get_affine_transform=lambda *a: None,
+                                        warp_affine_ai=lambda *a: None)}
+        exec(compile(ast.Module(body=[node], type_ignores=[]), str(source), 'exec'), env)
+        obj = object.__new__(env['Face_recognization'])
+        obj.record_ftrs, obj.tmp_num, obj.face_num, obj.accuracy = [], 0, 2, 80
+        obj.clock = SimpleNamespace(tick=lambda: None)
+        obj.key = SimpleNamespace(value=lambda: 0)
+        obj.lcd = SimpleNamespace(display=lambda _: None)
+        obj.save_data = stored.append
+        obj.dst_point = []
+        obj.img_face = SimpleNamespace(ai_to_pix=lambda: None)
+        crop = SimpleNamespace(pix_to_ai=lambda: None)
+        frame = SimpleNamespace(draw_rectangle=lambda *a: None, draw_circle=lambda *a: None,
+                                cut=lambda *a: SimpleNamespace(resize=lambda *a: crop))
+        obj.sensor = SimpleNamespace(snapshot=lambda: frame)
+        face = SimpleNamespace(rect=lambda: (0, 0, 1, 1), x=lambda: 0, y=lambda: 0,
+                               w=lambda: 1, h=lambda: 1)
+        obj.task_fd, obj.task_ld, obj.task_fe = 'fd', 'ld', 'fe'
+        feature = ['A']
+        obj.kpu = SimpleNamespace(run_yolo2=lambda *a: [face], forward=lambda *a: [0] * 10,
+                                  face_encode=lambda _: feature[0],
+                                  face_compare=lambda a, b: 95 if a == b else 10,
+                                  deinit=lambda _: None)
+        obj.add_face()
+        self.assertEqual(stored, ['A'])
+        self.assertEqual(messages, ['按S1键添加人脸数据', '已标注'])
+        messages.clear()
+        obj.add_face()
+        self.assertEqual(stored, ['A'])
+        self.assertEqual(messages, ['按S1键添加人脸数据', '已标注'])
+        messages.clear()
+        feature[0] = 'B'
+        obj.add_face()
+        self.assertEqual(stored, ['A', 'B'])
+        self.assertEqual(obj.flag_add, 2)
+        self.assertEqual(messages, ['按S1键添加人脸数据', '已标注'])
+        obj.__del__()
+
+    def test_face_result_requires_three_consecutive_matching_frames(self):
+        camera, env = load_camera('labplus_owl_xcard')
+        env['FACE_RESULT_REGISTERED'] = 2
+        self.assertIsNone(camera._stable_face_result(2, 0, 91))
+        self.assertIsNone(camera._stable_face_result(2, 0, 92))
+        self.assertEqual(camera._stable_face_result(2, 0, 93), (2, 0, 93))
+        self.assertIsNone(camera._stable_face_result(2, 1, 89))
+        self.assertIsNone(camera._stable_face_result(1, None, 40))
+        self.assertIsNone(camera._stable_face_result(1, None, 42))
+        self.assertEqual(camera._stable_face_result(1, None, 41), (1, None, 41))
+        self.assertIsNone(camera._stable_face_result(0, None, None))
+        self.assertIsNone(camera._stable_face_result(0, None, None))
+        self.assertEqual(camera._stable_face_result(0, None, None), (0, None, None))
+
+    def test_workspace_rejects_unsupported_training_photo_count(self):
+        camera, env = load_camera('labplus_owl_xcard')
+        seen = []
+        env['Self_learning_classifier'] = lambda **kw: seen.append(kw) or object()
+        command = [0xaa, 0xbb, 1, 6, 1, 2, 20, 1, 60, 0xa5, 0xc7, 1, 0, 0]
+        for samples in (20, 30, 40):
+            command[6] = samples
+            camera.process_cmd(command)
+            self.assertEqual(seen[-1]['sample_num'], samples)
+        command[6] = 18
+        with self.assertRaises(ValueError):
+            camera.process_cmd(command)
+        command[6] = 20
+        command[10] = 0
+        camera.process_cmd(command)
+        self.assertEqual(seen[-1]['sample_num'], 20)
+
     def test_classifier_retraining_and_exit_keep_other_workspace(self):
         camera, env = load_camera('labplus_owl_xcard')
-        env['UNSUPPORTED_MODE_IDS'] = (2, 10, 16, 20)
+        env['UNSUPPORTED_MODE_IDS'] = (2, 8, 10, 12, 13, 14, 15, 16, 20)
         files = {}
         cls = classifier_class(set())
         cls._classifier_exists.__globals__['os'] = SimpleNamespace(
@@ -74,11 +150,9 @@ class WorkspaceTests(unittest.TestCase):
         camera._process_uart_frame(packet(1))
         self.assertEqual(camera.slc.classifier.value, 'offline new')
 
-    def test_face_and_qrcode_rerecord_and_exit_keep_other_workspace(self):
+    def test_face_rerecord_and_exit_keep_other_workspace(self):
         cases = (('face_recognization.py', 'Face_recognization', 5, 'fac',
-                  'feature_file_exits', 'record_ftrs', [1, 2], [3, 4], [5, 6]),
-                 ('qrcode.py', 'QRCode', 8, 'qrcode', 'qrcode_file_exits',
-                  'QRCodeName', 'one', 'two', 'three'))
+                  'feature_file_exits', 'record_ftrs', [1, 2], [3, 4], [5, 6]),)
         original_open = open
         with tempfile.TemporaryDirectory() as directory:
             def mapped_open(path, *args, **kwargs):
@@ -87,7 +161,7 @@ class WorkspaceTests(unittest.TestCase):
                 for filename, classname, mode, attr, flag, field, first, second, replacement in cases:
                     with self.subTest(feature=classname):
                         camera, env = load_camera('labplus_owl_xcard')
-                        env['UNSUPPORTED_MODE_IDS'] = (2, 10, 16, 20)
+                        env['UNSUPPORTED_MODE_IDS'] = (2, 8, 10, 12, 13, 14, 15, 16, 20)
                         source = PROJECT / 'builtin_py' / 'labplus_owl_xcard' / filename
                         tree = ast.parse(source.read_text(encoding='utf-8'))
                         node = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == classname)
@@ -121,7 +195,7 @@ class WorkspaceTests(unittest.TestCase):
 
     def test_color_switch_rerecord_exit_and_reload_preserve_both_datasets(self):
         camera, env = load_camera('labplus_owl_xcard')
-        env['UNSUPPORTED_MODE_IDS'] = (2, 10, 16, 20)
+        env['UNSUPPORTED_MODE_IDS'] = (2, 8, 10, 12, 13, 14, 15, 16, 20)
         source = PROJECT / 'builtin_py' / 'labplus_owl_xcard' / 'color.py'
         tree = ast.parse(source.read_text(encoding='utf-8'))
         node = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'Color')
@@ -162,8 +236,7 @@ class WorkspaceTests(unittest.TestCase):
         camera, env = load_camera('labplus_owl_xcard')
         observed = []
         for mode, feature, constructor in ((5, 'face', 'Face_recognization'),
-                                           (7, 'color', 'Color'),
-                                           (8, 'qrcode', 'QRCode')):
+                                           (7, 'color', 'Color')):
             env[constructor] = lambda **kwargs: observed.append(kwargs['record_path']) or object()
             for slot in (1, 2):
                 command = [0xaa, 0xbb, 1, mode, 1, 2, 80, 1, 0, 0, 0xc7, slot, 0, 0]
@@ -180,8 +253,7 @@ class WorkspaceTests(unittest.TestCase):
     def test_recording_load_and_clear_do_not_touch_other_workspace(self):
         cases = (('face_recognization.py', 'Face_recognization', 'feature_file_exits',
                   'record_ftrs', [1, 2]),
-                 ('color.py', 'Color', 'color_file_exits', 'threshold_list', (1, 2, 3, 4, 5, 6)),
-                 ('qrcode.py', 'QRCode', 'qrcode_file_exits', 'QRCodeName', 'example'))
+                 ('color.py', 'Color', 'color_file_exits', 'threshold_list', (1, 2, 3, 4, 5, 6)))
         original_open = open
         with tempfile.TemporaryDirectory() as directory:
             def mapped_open(path, *args, **kwargs):
@@ -207,8 +279,7 @@ class WorkspaceTests(unittest.TestCase):
                         offline.init_data()
                         creative.init_data()
                         second = {'Face_recognization': [3, 4],
-                                  'Color': (7, 8, 9, 10, 11, 12),
-                                  'QRCode': 'other'}[classname]
+                                  'Color': (7, 8, 9, 10, 11, 12)}[classname]
                         offline.save_data(value)
                         creative.save_data(second)
                         offline.clear_data()
@@ -235,9 +306,8 @@ class WorkspaceTests(unittest.TestCase):
         def fail():
             raise OSError('cannot clear data')
         for mode, attr, flag in ((5, 'fac', 'flag_add'),
-                                 (7, 'color', 'flag_color_recognize'),
-                                 (8, 'qrcode', 'flag_qrcode_recognize')):
-            obj = SimpleNamespace(flag_add=1, clear_data=fail)
+                                 (7, 'color', 'flag_color_recognize')):
+            obj = SimpleNamespace(flag_add=1, clear_data=fail, record_path='/flash/xcard_color_offline.txt')
             setattr(camera, attr, obj)
             setattr(camera.k210, flag, 1)
             command = [0xaa, 0xbb, 1, mode, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0]
@@ -247,10 +317,32 @@ class WorkspaceTests(unittest.TestCase):
                 self.assertEqual(obj.flag_add, 0)
                 self.assertEqual(getattr(camera.k210, flag), 0)
 
+    def test_invalid_color_count_cannot_clear_existing_data(self):
+        camera, _ = load_camera('labplus_owl_xcard')
+        calls = []
+        camera.color = SimpleNamespace(record_path='/flash/xcard_color_offline.txt',
+                                       flag_add=0, clear_data=lambda: calls.append('clear'))
+        for count in (0, 4, 255):
+            command = [0xaa, 0xbb, 1, 7, 2, count, 0, 0, 0, 0, 0, 0, 0, 0]
+            with self.assertRaises(ValueError):
+                camera.process_cmd(command)
+        self.assertEqual(calls, [])
+
+    def test_workspace_rejects_more_than_two_face_entries(self):
+        camera, env = load_camera('labplus_owl_xcard')
+        seen = []
+        env['Face_recognization'] = lambda **kw: seen.append(kw) or object()
+        command = [0xaa, 0xbb, 1, 5, 1, 3, 80, 1, 0, 0, 0xc7, 1, 0, 0]
+        with self.assertRaises(ValueError):
+            camera.process_cmd(command)
+        self.assertEqual(seen, [])
+        command[5] = 2
+        camera.process_cmd(command)
+        self.assertEqual(seen[-1]['face_num'], 2)
+
     def test_failed_file_clear_keeps_existing_in_memory_records(self):
         for filename, classname, field in (('face_recognization.py', 'Face_recognization', 'record_ftrs'),
-                                          ('color.py', 'Color', 'threshold_list'),
-                                          ('qrcode.py', 'QRCode', 'QRCodeName')):
+                                          ('color.py', 'Color', 'threshold_list')):
             source = PROJECT / 'builtin_py' / 'labplus_owl_xcard' / filename
             tree = ast.parse(source.read_text(encoding='utf-8'))
             node = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == classname)
@@ -320,7 +412,6 @@ class WorkspaceTests(unittest.TestCase):
         camera.slc = SimpleNamespace(storage_path=None)
         for action in (4, 5):
             for name in ('xcard_face_offline.txt', '/flash/./xcard_color_creative.txt',
-                         '../flash/xcard_qrcode_offline.txt',
                          '/flash/../flash/xcard_slc_creative.classifier'):
                 content = name.encode('utf-8')
                 command = [0xaa, 0xbb, 2, 6, action, 0, 0, 0, len(content)] + list(content) + [0]

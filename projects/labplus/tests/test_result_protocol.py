@@ -48,7 +48,7 @@ class ResultProtocolTests(unittest.TestCase):
             parse("[__import__('os'), 'x']")
 
     def test_long_qrcode_round_trip(self):
-        for board in BOARDS:
+        for board in ('labplus_owl_2024',):
             with self.subTest(board=board):
                 host, camera, _, dev_uart, _ = pair(board)
                 host.mode = 8

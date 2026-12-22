@@ -127,7 +127,6 @@ class Face_recognization(object):
         self.clock.tick()
         code = self.kpu.run_yolo2(self.task_fd, img)
         Draw_CJK_String('按S1键添加人脸数据', 40, 5, img, color=(0, 255, 0))
-        Draw_CJK_String('检测中', 40, 20, img, color=(0, 255, 0))
         
         if code:
             for i in code:
@@ -162,14 +161,16 @@ class Face_recognization(object):
                 # 4、calculate face feature vector
                 fmap = self.kpu.forward(self.task_fe, self.img_face)
                 feature = self.kpu.face_encode(fmap[:])
-                Draw_CJK_String('未标注', 40, 20, img, color=(255, 0, 0))
+                registered = any(self.kpu.face_compare(record, feature) > self.accuracy
+                                 for record in self.record_ftrs)
                 # 5、人脸数据存入库中
-                if self.key.value() == 0:
+                if not registered and self.key.value() == 0:
                     time.sleep_ms(30)
                     if self.key.value() == 0:
+                        self.save_data(feature)
                         self.record_ftr = feature
                         self.record_ftrs.append(self.record_ftr)
-                        self.save_data(self.record_ftr)
+                        registered = True
                         Draw_CJK_String('已标注', 40, 20, img, color=(0, 255, 0))
                         self.lcd.display(img)
                         time.sleep(3)
@@ -178,7 +179,12 @@ class Face_recognization(object):
                             # return
                             self.flag_add = 2
                             return
+                        break
+                Draw_CJK_String('已标注' if registered else '未标注', 40, 20, img,
+                                color=(0, 255, 0) if registered else (255, 0, 0))
                 break 
+        else:
+            Draw_CJK_String('检测中', 40, 20, img, color=(0, 255, 0))
         a = self.lcd.display(img)
         gc.collect()     
 
