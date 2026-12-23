@@ -3,7 +3,7 @@ import time
 from Maix import GPIO
 import gc
 from fpioa_manager import fm
-from display import Draw_CJK_String
+from display import Draw_CJK_String, PROMPT_TEXT_COLOR
 
 # LAB 通道的有效范围。扩大阈值时需要限制在这个范围内。
 LAB_LIMITS = ((0, 100), (-128, 127), (-128, 127))
@@ -95,7 +95,7 @@ class Color(object):
         statistics = color.get_statistics()
         LAB = (statistics.l_min(),statistics.l_max(),statistics.a_min(),statistics.a_max(),statistics.b_min(),statistics.b_max())
 
-        Draw_CJK_String('按S1键录入中心框颜色', 40, 5, img, color=(0, 128, 0))
+        Draw_CJK_String('按S1键录入中心框颜色', 40, 5, img, color=PROMPT_TEXT_COLOR)
         # Draw_CJK_String('', 5, 20, img, color=(0, 128, 0))
         if self.key.value() == 0:
             time.sleep_ms(30)
@@ -122,7 +122,7 @@ class Color(object):
     def recognize(self):
         img=self.sensor.snapshot()
         img.draw_rectangle(self.roi,(0,255,0),2,0)
-        Draw_CJK_String('识别中...', 40, 5, img, color=(0, 128, 0))
+        Draw_CJK_String('识别中...', 40, 5, img, color=PROMPT_TEXT_COLOR)
         img_roi = img.copy(roi=self.roi)
         id = None
         best_pixels = 0

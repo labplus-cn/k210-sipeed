@@ -37,7 +37,10 @@ class Font(object):
 # 加载字体
 font_noto_sans = Font(font_address=0xa50000)
 
-def Draw_CJK_String(s, x, y, img, color=(255, 255, 255), font=font_noto_sans):
+# 统一的高对比提示文字颜色（RGB888：亮黄色）。
+PROMPT_TEXT_COLOR = (255, 255, 0)
+
+def Draw_CJK_String(s, x, y, img, color=(255, 255, 255), scale=1):
     """Draw_CJK_String 在img上显示unicode字符串,支持CJK字符集
     
     Parameters
@@ -52,20 +55,25 @@ def Draw_CJK_String(s, x, y, img, color=(255, 255, 255), font=font_noto_sans):
         绘图image对象,字符串被渲染到该图像
     color : tuple, optional
         RGB888, by default (255, 255, 255)
-    font : Font, optional
-        显示字体, by default font_noto_sans
+    scale : int, optional
+        字号缩放倍数，只支持 1、2、3，默认为 1
     
     Returns
     -------
     (width, (xe,ye))
-        width,字符串总宽度
+        width,字符串总宽度（像素，已按 scale 缩放）
         (xe,ye),字符串结束位置坐标
     
     Raises
     ------
+    ValueError
+        scale 不是 1、2 或 3
     Exception
-        [description]
+        字体加载失败
     """
+    if type(scale) is not int or scale not in (1, 2, 3):
+        raise ValueError('scale must be 1, 2 or 3')
+    font = font_noto_sans
     if font is None:
         raise Exception('font load failed')
     row = 0
@@ -80,13 +88,13 @@ def Draw_CJK_String(s, x, y, img, color=(255, 255, 255), font=font_noto_sans):
         # 处理\r或\n
         if c == '\r' or c == '\n':    
             x = anchor
-            y = y + font.Y_height
+            y = y + font.Y_height * scale
         # 获取字符位图
         data = font.GetCharacterData(c)
         last = c
         # 无数据的字符跳过一个字体字符宽度
         if data is None:
-            x = x + font.width
+            x = x + font.width * scale
             continue
         width, bytes_per_line = ustruct.unpack('HH', data[:4]) # width,字符宽度,字符每行占用的字节数
         # print('character [%d]: width = %d, bytes_per_line = %d' % (ord(c), width, bytes_per_line))
@@ -109,14 +117,16 @@ def Draw_CJK_String(s, x, y, img, color=(255, 255, 255), font=font_noto_sans):
                     n = 8
                 else:
                     n = width - w
-                cy = y + h
                 for p in range(0, n):
-                    cx = x + w + p
                     if (mask & 0x80) != 0:
-                        img.set_pixel(cx, cy, color)
+                        cx = x + (w + p) * scale
+                        cy = y + h * scale
+                        for dy in range(scale):
+                            for dx in range(scale):
+                                img.set_pixel(cx + dx, cy + dy, color)
                     mask = mask << 1
                 w = w + 8
                 i = i + 1
-        x = x + width + 1
-        str_width += width + 1
-    return (str_width-1,(x-1, y))
+        x = x + (width + 1) * scale
+        str_width += (width + 1) * scale
+    return (str_width - scale, (x - scale, y))

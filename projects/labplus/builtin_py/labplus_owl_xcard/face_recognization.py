@@ -6,14 +6,24 @@ import time
 from Maix import GPIO
 import gc
 from fpioa_manager import fm
-from display import Draw_CJK_String
+from display import Draw_CJK_String, PROMPT_TEXT_COLOR
 
 FACE_RESULT_NO_FACE = 0x00
 FACE_RESULT_UNREGISTERED = 0x01
 FACE_RESULT_REGISTERED = 0x02
 
+# Shared built-in face model set. Workspace-specific labeled face records are
+# selected separately through record_path.
+FACE_DETECTION_MODEL_ADDR = 0x300000
+FACE_LANDMARK_MODEL_ADDR = 0x380000
+FACE_FEATURE_MODEL_ADDR = 0x3d0000
+
 class Face_recognization(object):
-    def __init__(self, sensor=None, kpu=None, lcd=None, task_fd=0x300000, task_ld=0x380000, task_fe=0x3d0000, face_num=1, accuracy=80, record_path=None):
+    def __init__(self, sensor=None, kpu=None, lcd=None,
+                 task_fd=FACE_DETECTION_MODEL_ADDR,
+                 task_ld=FACE_LANDMARK_MODEL_ADDR,
+                 task_fe=FACE_FEATURE_MODEL_ADDR,
+                 face_num=1, accuracy=80, record_path=None):
         try:
             self.record_path = record_path or '/flash/_face_record_ftrs.txt'
             self.kpu = kpu
@@ -66,7 +76,7 @@ class Face_recognization(object):
             img = self.sensor.snapshot()
             self.clock.tick()
             code = self.kpu.run_yolo2(self.task_fd, img)
-            Draw_CJK_String('按S1键添加人脸数据', 40, 5, img, color=(0, 255, 0))
+            Draw_CJK_String('按S1键添加人脸数据', 40, 5, img, color=PROMPT_TEXT_COLOR)
             
             if code:
                 for i in code:
@@ -126,7 +136,7 @@ class Face_recognization(object):
         img = self.sensor.snapshot()
         self.clock.tick()
         code = self.kpu.run_yolo2(self.task_fd, img)
-        Draw_CJK_String('按S1键添加人脸数据', 40, 5, img, color=(0, 255, 0))
+        Draw_CJK_String('按S1键添加人脸数据', 40, 5, img, color=PROMPT_TEXT_COLOR)
         
         if code:
             for i in code:
@@ -184,13 +194,13 @@ class Face_recognization(object):
                                 color=(0, 255, 0) if registered else (255, 0, 0))
                 break 
         else:
-            Draw_CJK_String('检测中', 40, 20, img, color=(0, 255, 0))
+            Draw_CJK_String('检测中', 40, 20, img, color=PROMPT_TEXT_COLOR)
         a = self.lcd.display(img)
         gc.collect()     
 
     def face_recognize(self):
         img = self.sensor.snapshot()
-        Draw_CJK_String('识别中...', 40, 5, img, color=(0, 255, 0))
+        Draw_CJK_String('识别中...', 40, 5, img, color=PROMPT_TEXT_COLOR)
         self.clock.tick()
         code = self.kpu.run_yolo2(self.task_fd, img)
         result_status = FACE_RESULT_NO_FACE
