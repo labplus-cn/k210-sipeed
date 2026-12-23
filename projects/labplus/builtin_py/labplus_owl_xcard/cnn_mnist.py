@@ -13,7 +13,7 @@ class CNN_MNIST:
     MODEL_INPUT_SIZE = 112
     ROI = (88, 48, 144, 144)
     MIN_CONTRAST = 100
-    MIN_CONFIDENCE = 0.98
+    MIN_CONFIDENCE = 0.95
     CONFIRM_FRAMES = 3
 
     def __init__(self, sensor, kpu, lcd):

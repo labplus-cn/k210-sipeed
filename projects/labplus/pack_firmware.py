@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import struct
 import subprocess
 import sys
 from tempfile import NamedTemporaryFile, TemporaryDirectory
@@ -38,6 +39,7 @@ XCARD_DIGIT_RESOURCE = PROJECT / "k210_model" / "uint8_mnist_cnn_model.kmodel"
 XCARD_DIGIT_SHA256 = "923e1c8464a8043468a483e071465c31480fe424660b999ebcbd6d73e492a291"
 XCARD_TARGET_MODEL_ADDR = 0xC50000
 XCARD_TARGET_RESOURCE = PROJECT / "k210_model" / "0xc50000_qingjiao3.kmodel"
+XCARD_TARGET_INPUT_SHAPE = (192, 192, 3)
 # KFlash adds a 5-byte boot header and a 32-byte SHA-256 digest.
 BOOT_OVERHEAD = 37
 
@@ -151,6 +153,38 @@ def validate_xcard_digit_model(source):
             raise ValueError("XCard model image does not contain the expected CNN digit model at 0x610000")
 
 
+def validate_xcard_target_resource(expected):
+    """Check the placeholder classifier's fixed input shape."""
+    try:
+        version, _, _, layers, _, _, outputs = struct.unpack_from('<7I', expected)
+        if version != 3 or outputs != 1 or not 1 <= layers <= 4096:
+            raise ValueError("XCard target placeholder must be a v3 model with one output")
+        headers = 28 + outputs * 8
+        body = headers + layers * 8
+        if struct.unpack_from('<II', expected, headers)[0] != 10240:
+            raise ValueError("XCard target placeholder must start with a KPU convolution")
+        layer_offset = struct.unpack_from('<I', expected, body + 8)[0]
+        channel_register = struct.unpack_from('<Q', expected, layer_offset + 16)[0]
+        size_register = struct.unpack_from('<Q', expected, layer_offset + 24)[0]
+        shape = ((size_register & 0x3ff) + 1,
+                 ((size_register >> 10) & 0x1ff) + 1,
+                 (channel_register & 0x3ff) + 1)
+        if shape != XCARD_TARGET_INPUT_SHAPE:
+            raise ValueError("XCard target placeholder must accept 192x192 RGB input")
+    except struct.error as error:
+        raise ValueError("XCard target placeholder header is truncated") from error
+
+
+def validate_xcard_target_model(source):
+    """Require the validated placeholder model at its fixed Flash offset."""
+    expected = XCARD_TARGET_RESOURCE.read_bytes()
+    validate_xcard_target_resource(expected)
+    with source.open("rb") as image:
+        image.seek(XCARD_TARGET_MODEL_ADDR - MODEL_ADDR)
+        if image.read(len(expected)) != expected:
+            raise ValueError("XCard model image does not contain the expected target placeholder at 0xC50000")
+
+
 def prepare_xcard_models(source, destination):
     """Replace the old digit model and unused font with the XCard CNN."""
     offset = XCARD_SONGTI_ADDR - MODEL_ADDR
@@ -158,6 +192,7 @@ def prepare_xcard_models(source, destination):
     if len(font) != XCARD_SONGTI_SIZE:
         raise ValueError("Unexpected Songti font size; cannot prepare XCard model image")
     target_model = XCARD_TARGET_RESOURCE.read_bytes()
+    validate_xcard_target_resource(target_model)
     digit_model = XCARD_DIGIT_RESOURCE.read_bytes()
     validate_xcard_digit_resource(digit_model)
     if not target_model:
@@ -276,6 +311,7 @@ def pack(args):
         raise ValueError(f"Model image must be nonempty and end at or before 0x{spiffs_addr:X}")
     if args.board == "owl_xcard" and not getattr(args, "strip_xcard_songti", False):
         validate_xcard_digit_model(args.models)
+        validate_xcard_target_model(args.models)
 
     output = args.output.resolve()
     inputs = [args.firmware, args.models]

@@ -6,8 +6,11 @@ BUILTIN_MODEL_ADDR = 0xC50000
 class KPU_KMODEL(object):
     """Run XCard's bundled fruit-sorting classifier from fixed Flash storage."""
 
-    def __init__(self, sensor=None, kpu=None, lcd=None, width=128, height=128):
+    def __init__(self, sensor=None, kpu=None, lcd=None, width=192, height=192):
         from Maix import utils
+        if (type(width) is not int or type(height) is not int
+                or width != 192 or height != 192):
+            raise ValueError('placeholder model requires a 192x192 input window')
         utils.gc_heap_size(0x55000)
         self.lcd = lcd
         self.sensor = sensor
