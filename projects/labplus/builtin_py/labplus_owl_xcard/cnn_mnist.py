@@ -6,7 +6,7 @@ try:
 except ImportError:
     # Allows host-side source checks without the K210 display module.
     Draw_CJK_String = None
-    PROMPT_TEXT_COLOR = (255, 255, 0)
+    PROMPT_TEXT_COLOR = (255, 204, 0)
 
 
 class CNN_MNIST:

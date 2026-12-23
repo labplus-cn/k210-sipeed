@@ -40,6 +40,8 @@ SLC_WORKSPACE_MARKER = 0xC7
 SLC_WORKSPACE_OFFLINE = 1
 SLC_WORKSPACE_CREATIVE = 2
 FACE_CONFIRM_FRAMES = 3
+FACE_DATA_USER = 0
+FACE_DATA_BUILTIN = 1
 
 class AICamera(object):
     class K210:
@@ -53,6 +55,7 @@ class AICamera(object):
             self.flag_fac_recognize = 0
             self.face_candidate = None
             self.face_candidate_count = 0
+            self.face_candidate_source = None
             self.flag_yolo_recognize = 0
             self.flag_face_detection = 0
             self.flag_slc_recognize = 0
@@ -278,10 +281,25 @@ class AICamera(object):
         self._uart_partial_started_ms = partial_started
 
     def _process_uart_frame(self, cmd):
+        if cmd[2] == 0x01 and cmd[3] == 0x01 and cmd[4] == 0xF8:
+            # An independent read: preserve the active model and echo the token.
+            token = [cmd[5], cmd[6], cmd[7]]
+            try:
+                sn = self._sn_read_for_query()
+                if len(sn.encode('utf-8')) > 255:
+                    status, sn = 0, 'SN exceeds 255 bytes'
+                else:
+                    status = 1
+            except Exception:
+                status, sn = 0, 'SN read failed'
+            self.AI_Uart_CMD_String(0x01, 0xF8, token + [status], str_buf=sn)
+            return
         if cmd[2] == 0x01 and cmd[3] == 0x01 and cmd[4] == 0xF9 and cmd[5] in (1, 2):
-            # Capability 1: canvas unavailable; 2: XCard workspace/face protocol.
+            # Capability 1: canvas unavailable; 2: XCard workspaces. The
+            # fourth result byte advertises the optional face-source protocol.
             capability = cmd[5]
-            self.AI_Uart_CMD(0x01, 0x01, 0xF9, [capability, int(capability == 2), cmd[6]])
+            self.AI_Uart_CMD(0x01, 0x01, 0xF9,
+                             [capability, int(capability == 2), cmd[6], int(capability == 2)])
             return
         if cmd[2] in (0x01, 0x02) and cmd[3] in UNSUPPORTED_MODE_IDS:
             mode = cmd[3]
@@ -417,13 +435,16 @@ class AICamera(object):
             if basename == 'xcard_slc_' + workspace + '.classifier':
                 raise ValueError('reserved workspace path')
 
-    def _stable_face_result(self, status, face_id, similarity):
-        key = (status, face_id if status == FACE_RESULT_REGISTERED else None)
+    def _stable_face_result(self, status, face_id, similarity, source=None):
+        key = (status,
+               face_id if status == FACE_RESULT_REGISTERED else None,
+               source if status == FACE_RESULT_REGISTERED else None)
         if self.k210.face_candidate == key:
             self.k210.face_candidate_count += 1
         else:
             self.k210.face_candidate = key
             self.k210.face_candidate_count = 1
+        self.k210.face_candidate_source = source if status == FACE_RESULT_REGISTERED else None
         if self.k210.face_candidate_count < FACE_CONFIRM_FRAMES:
             return None
         self.k210.face_candidate_count = FACE_CONFIRM_FRAMES
@@ -487,14 +508,23 @@ class AICamera(object):
                     _face_num=CMD[5]
                     _accuracy=CMD[6]
                     record_path = self._workspace_path(CMD, 'face')
+                    face_source = CMD[12] if CMD[10] == SLC_WORKSPACE_MARKER else FACE_DATA_USER
+                    if face_source not in (FACE_DATA_USER, FACE_DATA_BUILTIN):
+                        raise ValueError('invalid face data source')
                     if record_path is not None and not 1 <= _face_num <= 2:
                         raise ValueError('workspace supports one or two faces')
-                    self.fac=Face_recognization(sensor=self.sensor, kpu=self.kpu, lcd=self.lcd, face_num=_face_num, accuracy=_accuracy, record_path=record_path)
+                    self.fac=Face_recognization(sensor=self.sensor, kpu=self.kpu,
+                                                lcd=self.lcd, face_num=_face_num,
+                                                accuracy=_accuracy, record_path=record_path,
+                                                face_source=face_source)
                 elif(CMD[3]==0x05 and CMD[4]==0x02):
+                    if getattr(self.fac, 'face_source', FACE_DATA_USER) == FACE_DATA_BUILTIN:
+                        raise RuntimeError('built-in face database is read-only')
                     self.k210.flag_add = 0
                     self.k210.flag_fac_recognize = 0
                     self.k210.face_candidate = None
                     self.k210.face_candidate_count = 0
+                    self.k210.face_candidate_source = None
                     self.fac.flag_add = 0
                     self.fac.clear_data()
                     self.fac.tmp_num = 0
@@ -505,6 +535,7 @@ class AICamera(object):
                         if not self.k210.flag_fac_recognize:
                             self.k210.face_candidate = None
                             self.k210.face_candidate_count = 0
+                            self.k210.face_candidate_source = None
                         self.k210.flag_fac_recognize = 1
                 elif(CMD[3]==SELF_LEARNING_CLASSIFIER_MODE and CMD[4]==0x01):
                     self.k210.mode = SELF_LEARNING_CLASSIFIER_MODE
@@ -695,20 +726,24 @@ class AICamera(object):
                         time.sleep_ms(10)
                         try:
                             raw = self.fac.face_recognize()
-                            stable = self._stable_face_result(*raw)
+                            stable = self._stable_face_result(
+                                *raw, source=getattr(self.fac, 'result_source', None))
                         except Exception:
                             self.k210.face_candidate = None
                             self.k210.face_candidate_count = 0
+                            self.k210.face_candidate_source = None
                             raise
                         if stable is None:
                             continue
                         result_status, face_id, similarity = stable
+                        source = self.k210.face_candidate_source
                         if result_status == FACE_RESULT_NO_FACE:
-                            result_data = [FACE_RESULT_NO_FACE]
+                            result_data = [FACE_RESULT_NO_FACE, 0xff, 0, 0xff]
                         elif result_status == FACE_RESULT_UNREGISTERED:
-                            result_data = [FACE_RESULT_UNREGISTERED, int(similarity)]
+                            result_data = [FACE_RESULT_UNREGISTERED, int(similarity), 0, 0xff]
                         elif result_status == FACE_RESULT_REGISTERED:
-                            result_data = [FACE_RESULT_REGISTERED, int(face_id), int(similarity)]
+                            result_data = [FACE_RESULT_REGISTERED, int(face_id),
+                                           int(similarity), int(source)]
                         else:
                             raise ValueError('invalid face recognition result status')
                         self.AI_Uart_CMD(0x01, 0x05, 0x03, cmd_data=result_data)
@@ -927,6 +962,15 @@ class AICamera(object):
                 return f.readline().rstrip("\r\n")
         except OSError:
             return ''
+
+    def _sn_read_for_query(self):
+        try:
+            with open('/flash/_sn.txt', 'r') as f:
+                return f.readline().rstrip('\r\n')
+        except OSError as error:
+            if error.args and error.args[0] == 2:  # ENOENT: no SN stored yet.
+                return ''
+            raise
     
        
     

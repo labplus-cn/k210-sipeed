@@ -1,5 +1,6 @@
 import time
-from display import PROMPT_TEXT_COLOR
+import ustruct
+from display import Draw_CJK_String, PROMPT_TEXT_COLOR, font_noto_sans
 
 class YOLO_DETECT(object):
     def __init__(self,sensor,kpu,lcd):
@@ -9,7 +10,18 @@ class YOLO_DETECT(object):
             self.kpu = kpu
             self.kpu.memtest()
             self.clock = time.clock()
-            self.classes = ['aeroplane', 'bicycle', 'bird', 'boat', 'bottle', 'bus', 'car', 'cat', 'chair', 'cow', 'diningtable', 'dog', 'horse', 'motorbike', 'person', 'pottedplant', 'sheep', 'sofa', 'train', 'tvmonitor']
+            self.classes = ['飞机', '自行车', '鸟', '船', '瓶子', '公交车', '汽车', '猫', '椅子', '奶牛',
+                            '餐桌', '狗', '马', '摩托', '人', '盆栽', '羊', '沙发', '火车', '电视']
+            self.label_widths = []
+            for label in self.classes:
+                width = 0
+                for char in label:
+                    glyph = font_noto_sans.GetCharacterData(char)
+                    if glyph is None:
+                        raise ValueError('YOLO label glyph missing from font')
+                    glyph_width, _ = ustruct.unpack('HH', glyph[:4])
+                    width += (glyph_width + 1) * 2
+                self.label_widths.append(width)
             self.task = self.kpu.load(0x450000)
             self.anchor = (1.08, 1.19, 3.42, 4.41, 6.63, 11.38, 9.42, 5.11, 16.62, 10.52)
             a = self.kpu.init_yolo2(self.task, 0.5, 0.3, 5, self.anchor)
@@ -32,15 +44,15 @@ class YOLO_DETECT(object):
         if code:
             for i in code:
                 img.draw_rectangle(i.rect(), color=(0,255,0), thickness=2)
-            # Built-in ASCII font is 8x12; 2x labels occupy 16x24 per character.
-            # Give each label a non-overlapping slot nearest its detection box.
+            # Use 2x glyph widths and font height to avoid overlapping labels.
             occupied = []
             for i in code:
                 label = self.classes[i.classid()]
-                width, height = len(label) * 16, 24
+                width = self.label_widths[i.classid()]
+                height = font_noto_sans.height * 2
                 max_x = max(0, img.width() - width)
                 preferred_x = min(max(0, i.x()), max_x)
-                rows = sorted(range(0, img.height() - height + 1, 28),
+                rows = sorted(range(0, img.height() - height + 1, height + 4),
                               key=lambda y: abs(y - i.y()))
                 placed = False
                 for y in rows:
@@ -48,8 +60,7 @@ class YOLO_DETECT(object):
                         if all(x + width <= left or x >= right or
                                y + height <= top or y >= bottom
                                for left, top, right, bottom in occupied):
-                            img.draw_string(x, y, label, color=PROMPT_TEXT_COLOR,
-                                            scale=2, mono_space=1)
+                            Draw_CJK_String(label, x, y, img, color=PROMPT_TEXT_COLOR, scale=2)
                             occupied.append((x, y, x + width, y + height))
                             placed = True
                             break

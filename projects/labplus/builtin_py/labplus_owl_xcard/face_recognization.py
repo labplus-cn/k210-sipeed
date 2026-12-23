@@ -12,8 +12,13 @@ FACE_RESULT_NO_FACE = 0x00
 FACE_RESULT_UNREGISTERED = 0x01
 FACE_RESULT_REGISTERED = 0x02
 
-# Shared built-in face model set. Workspace-specific labeled face records are
-# selected separately through record_path.
+FACE_DATA_USER = 0
+FACE_DATA_BUILTIN = 1
+FACE_DATA_SOURCE_VALUES = (FACE_DATA_USER, FACE_DATA_BUILTIN)
+BUILTIN_FACE_RECORD_PATH = '/flash/xcard_face_builtin.txt'
+
+# The feature models are shared. The single read-only built-in identity
+# database is kept separately from workspace-specific user records.
 FACE_DETECTION_MODEL_ADDR = 0x300000
 FACE_LANDMARK_MODEL_ADDR = 0x380000
 FACE_FEATURE_MODEL_ADDR = 0x3d0000
@@ -23,9 +28,13 @@ class Face_recognization(object):
                  task_fd=FACE_DETECTION_MODEL_ADDR,
                  task_ld=FACE_LANDMARK_MODEL_ADDR,
                  task_fe=FACE_FEATURE_MODEL_ADDR,
-                 face_num=1, accuracy=80, record_path=None):
+                 face_num=2, accuracy=80, record_path=None,
+                 face_source=0):
         try:
+            if face_source not in FACE_DATA_SOURCE_VALUES:
+                raise ValueError('invalid face data source')
             self.record_path = record_path or '/flash/_face_record_ftrs.txt'
+            self.face_source = face_source
             self.kpu = kpu
             self.lcd = lcd
             self.sensor = sensor
@@ -53,9 +62,13 @@ class Face_recognization(object):
             a = self.img_face.pix_to_ai()
             self.record_ftr = []
             self.record_ftrs = []
+            self.builtin_ftrs = []
             self.change_camera()
-            self.init_data()
-            self.load_data()
+            if self.face_source == FACE_DATA_USER:
+                self.init_data()
+                self.load_data()
+            else:
+                self.load_builtin_data()
             time.sleep(3)
 
             self.flag_add = 0
@@ -69,6 +82,8 @@ class Face_recognization(object):
             raise
 
     def add_face1(self):
+        if getattr(self, 'face_source', 0) == 1:
+            raise RuntimeError('built-in face database is read-only')
         self.clear_data()
         tmp_num = 0
         while True:
@@ -132,6 +147,8 @@ class Face_recognization(object):
             gc.collect()     
             
     def add_face(self):
+        if getattr(self, 'face_source', 0) == 1:
+            raise RuntimeError('built-in face database is read-only')
         # self.clear_data()
         self.flag_add = 1
         img = self.sensor.snapshot()
@@ -207,7 +224,8 @@ class Face_recognization(object):
         result_status = FACE_RESULT_NO_FACE
         face_id = None
         max_score = None
-        result_text = None
+        face_source = None
+        self.result_source = None
         if code:
             for i in code:
                 gc.collect()
@@ -241,30 +259,39 @@ class Face_recognization(object):
                 # 4、calculate face feature vector
                 fmap = self.kpu.forward(self.task_fe, self.img_face)
                 feature = self.kpu.face_encode(fmap[:])
-                scores = []
-                # 5、compare feature with store face feature.
-                for j in range(len(self.record_ftrs)): 
-                    score = self.kpu.face_compare(self.record_ftrs[j], feature)
-                    scores.append(score) # 跟录入的人脸库中的每一张人脸比较，相似度值存入scores[]
+                # Compare only the selected database. The built-in database is
+                # shared and read-only; user records stay in the selected
+                # workspace.
                 max_score = 0
-                index = 0
-                for k in range(len(scores)):  # 获取最大的相似度值人脸的索引号
-                    if max_score < scores[k]:
-                        max_score = scores[k]
-                        index = k
+                index = None
+                records = self.record_ftrs if self.face_source == FACE_DATA_USER else self.builtin_ftrs
+                for record_index in range(len(records)):
+                    score = self.kpu.face_compare(records[record_index], feature)
+                    if index is None or max_score < score:
+                        max_score = score
+                        index = record_index
                 if max_score > self.accuracy:  # 最大相似度值大于给定阈值
-                    result_text = "%s :%2.1f" % (self.names[index], max_score)
                     result_status = FACE_RESULT_REGISTERED
                     face_id = index
+                    face_source = self.face_source
+                    self.result_source = self.face_source
                 else:
-                    result_text = "X :%2.1f" % max_score
                     result_status = FACE_RESULT_UNREGISTERED
+                    face_source = None
                 break 
             # fps = self.clock.fps()
             # print("%2.1f fps" % fps)
-        status_y = Draw_Prompt_Line('识别中...', 4, 5, img)
-        if result_text is not None:
-            img.draw_string(4, status_y, result_text, color=PROMPT_TEXT_COLOR, scale=2)
+        if result_status == FACE_RESULT_REGISTERED:
+            status_text = '已标注'
+        elif result_status == FACE_RESULT_UNREGISTERED:
+            status_text = '未标注'
+        else:
+            status_text = '检测中'
+        status_y = Draw_Prompt_Line(status_text, 4, 5, img)
+        if result_status == FACE_RESULT_REGISTERED:
+            source_name = '内置库' if face_source == FACE_DATA_BUILTIN else '用户库'
+            result_text = '%s ID:%d' % (source_name, face_id)
+            Draw_CJK_String(result_text, 4, status_y, img, color=PROMPT_TEXT_COLOR)
         a = self.lcd.display(img)
         gc.collect()    
         return result_status, face_id, max_score
@@ -305,6 +332,32 @@ class Face_recognization(object):
                     time.sleep_ms(5)
                 f.close()
 
+    def load_builtin_data(self):
+        """Load the one optional, read-only built-in identity database.
+
+        The file is intentionally absent until product face records are
+        supplied. Its absence means an empty built-in database, not a fallback
+        to a workspace's user records.
+        """
+        try:
+            f = open(BUILTIN_FACE_RECORD_PATH, "r")
+        except OSError as error:
+            if error.args and error.args[0] == 2:
+                self.builtin_ftrs = []
+                return
+            raise
+        try:
+            while True:
+                line = f.readline()
+                if not line:
+                    break
+                if len(self.builtin_ftrs) >= 256:
+                    raise ValueError('built-in face database exceeds the 256-record limit')
+                self.builtin_ftrs.append(eval(line))
+                time.sleep_ms(5)
+        finally:
+            f.close()
+
     #初始化数据
     def init_data(self):
         import os
@@ -319,6 +372,8 @@ class Face_recognization(object):
 
     #清空数据
     def clear_data(self):
+        if getattr(self, 'face_source', 0) == 1:
+            raise RuntimeError('built-in face database is read-only')
         with open(self.record_path, "w") as f:
             f.close()
         self.record_ftr = []

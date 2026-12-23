@@ -50,12 +50,15 @@ while True:
         clear.value(0)
         import lcd,image
         img = image.Image()
-        img.draw_string(80, 125, "In download mode.", color=(255, 255, 0), scale=2)
         try:
             from display import Draw_CJK_String, PROMPT_TEXT_COLOR
-            Draw_CJK_String('进入烧录模式', 80, 90, img, color=PROMPT_TEXT_COLOR,scale=2)
         except Exception as e:
+            Draw_CJK_String = None
+            PROMPT_TEXT_COLOR = (255, 204, 0)
             print('[download mode] Chinese font unavailable:', e)
+        img.draw_string(80, 125, "In download mode.", color=PROMPT_TEXT_COLOR, scale=2)
+        if Draw_CJK_String is not None:
+            Draw_CJK_String('进入烧录模式', 80, 90, img, color=PROMPT_TEXT_COLOR,scale=2)
         lcd.init(freq=15000000, invert=1)
         lcd.rotation(2) 
         lcd.display(img) 

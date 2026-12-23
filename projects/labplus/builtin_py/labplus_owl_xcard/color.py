@@ -73,7 +73,7 @@ class Color(object):
         self.sensor.run(1)
 
 
-    def add_color(self,num):
+    def add_color(self,num=3):
         if self.read_only:
             raise RuntimeError('offline built-in color data is read-only')
         self.flag_add = 1
