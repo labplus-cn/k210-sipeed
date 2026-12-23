@@ -40,7 +40,7 @@ font_noto_sans = Font(font_address=0xa50000)
 # 统一的高对比提示文字颜色（RGB888：亮黄色）。
 PROMPT_TEXT_COLOR = (255, 255, 0)
 
-def Draw_CJK_String(s, x, y, img, color=(255, 255, 255), scale=1, max_width=None):
+def Draw_CJK_String(s, x, y, img, color=(255, 255, 255), scale=2, max_width=None):
     """Draw_CJK_String 在img上显示unicode字符串,支持CJK字符集
     
     Parameters
@@ -56,7 +56,7 @@ def Draw_CJK_String(s, x, y, img, color=(255, 255, 255), scale=1, max_width=None
     color : tuple, optional
         RGB888, by default (255, 255, 255)
     scale : int, optional
-        字号缩放倍数，只支持 1、2、3，默认为 1
+        字号缩放倍数，只支持 1、2、3，默认为 2
     max_width : int, optional
         单行最大宽度（像素）；默认从 x 绘制到图像右边界，超出后自动换行
     

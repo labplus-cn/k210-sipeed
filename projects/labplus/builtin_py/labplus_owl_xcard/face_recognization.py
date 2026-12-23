@@ -271,8 +271,7 @@ class Face_recognization(object):
             self.sensor.reset(freq=24000000)
             self.sensor.set_pixformat(self.sensor.RGB565)
             self.sensor.set_framesize(self.sensor.QVGA)
-            # self.sensor.set_brightness(0)
-            # self.sensor.set_hmirror(1)
+         
         except Exception as e:
             print("[camera init]", e)
             raise
@@ -338,14 +337,3 @@ class Face_recognization(object):
             raise RuntimeError("face model release failed")
 
             
-
-# """
-# 测试代码
-# """ 
-# fc = Face_recognization(face_num=3)
-# fc.add_face()
-# while True:
-#     index = fc.face_recognize()
-#     if index != None:
-#         print("detect a face index:", index)
-

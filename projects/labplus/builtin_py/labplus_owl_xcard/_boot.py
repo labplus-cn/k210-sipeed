@@ -50,7 +50,7 @@ while True:
         clear.value(0)
         import lcd,image
         img = image.Image()
-        img.draw_string(80, 125, "In download mode.", color=(255, 255, 0), scale=1.5)
+        img.draw_string(100, 125, "In download mode.", color=(255, 255, 0), scale=2)
         try:
             from display import Draw_CJK_String, PROMPT_TEXT_COLOR
             Draw_CJK_String('进入烧录模式', 100, 90, img, color=PROMPT_TEXT_COLOR,scale=2)

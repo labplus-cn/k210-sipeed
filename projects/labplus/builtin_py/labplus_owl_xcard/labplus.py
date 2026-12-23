@@ -531,8 +531,12 @@ class AICamera(object):
                 elif(CMD[3]==COLOE_MODE and CMD[4]==0x01):
                     self.k210.mode = COLOE_MODE
                     record_path = self._workspace_path(CMD, 'color')
-                    self.color = Color(sensor=self.sensor,lcd=self.lcd,record_path=record_path)
+                    read_only = record_path == '/flash/xcard_color_offline.txt'
+                    self.color = Color(sensor=self.sensor,lcd=self.lcd,
+                                       record_path=record_path, read_only=read_only)
                 elif(CMD[3]==COLOE_MODE and CMD[4]==0x02):
+                    if getattr(self.color, 'read_only', False):
+                        raise RuntimeError('offline built-in color data cannot be annotated')
                     if (self.color.record_path.startswith('/flash/xcard_color_')
                             and not 1 <= CMD[5] <= 3):
                         raise ValueError('workspace supports one to three colors')

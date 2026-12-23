@@ -30,10 +30,13 @@ class YOLO_DETECT(object):
         code = self.kpu.run_yolo2(self.task, img)
         if code:
             for i in code:
-                a=img.draw_rectangle(i.rect(), color=(0,255,0), thickness=2)
-                a=self.lcd.display(img)
-                self.lcd.draw_string(i.x(), i.y(), self.classes[i.classid()], self.lcd.GREEN, self.lcd.WHITE)
+                img.draw_rectangle(i.rect(), color=(0,255,0), thickness=2)
+                img.draw_string(
+                    i.x(), i.y(), self.classes[i.classid()],
+                    color=(0, 255, 0), scale=2
+                )
                 # print(i.classid())
+            self.lcd.display(img)
             return code[0].classid(),int(round(code[0].value(),2)*100),code[0].objnum()
             # return code[0].classid(),int(round(code[0].value(),2)*100)
         else:

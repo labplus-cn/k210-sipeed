@@ -10,8 +10,9 @@ LAB_LIMITS = ((0, 100), (-128, 127), (-128, 127))
 DEFAULT_THRESHOLD_MARGIN = (5, 10, 10)
 
 class Color(object):
-    def __init__(self, lcd=None, sensor=None, record_path=None):
+    def __init__(self, lcd=None, sensor=None, record_path=None, read_only=False):
         self.record_path = record_path or '/flash/_color_record.txt'
+        self.read_only = bool(read_only)
         self.lcd = lcd
         self.sensor = sensor
         self.roi = [135,95,60,60]
@@ -27,6 +28,8 @@ class Color(object):
         self.change_camera()
         self.init_data()
         self.load_data()
+        if self.read_only and not self.threshold_list:
+            raise OSError('offline built-in color data is empty')
         time.sleep(3)
         self.index = -1
         self.flag_add = 0
@@ -71,6 +74,8 @@ class Color(object):
 
 
     def add_color(self,num):
+        if self.read_only:
+            raise RuntimeError('offline built-in color data is read-only')
         self.flag_add = 1
         # self.clear_data()
         mylist = [0,0,0]
@@ -145,6 +150,8 @@ class Color(object):
     
         #保存数据
     def save_data(self, record):
+        if self.read_only:
+            raise RuntimeError('offline built-in color data is read-only')
         print('color_record')
         with open(self.record_path, "a") as f:
             f.write(str(record))
@@ -171,11 +178,15 @@ class Color(object):
                 self.color_file_exits = 1
     
         if(self.color_file_exits==0):
+            if self.read_only:
+                raise OSError('offline built-in color data is missing')
             with open(self.record_path, "w") as f:
                 f.close()
 
     #清空数据
     def clear_data(self):
+        if self.read_only:
+            raise RuntimeError('offline built-in color data is read-only')
         with open(self.record_path, "w") as f:
             f.close()
         self.threshold_list = []

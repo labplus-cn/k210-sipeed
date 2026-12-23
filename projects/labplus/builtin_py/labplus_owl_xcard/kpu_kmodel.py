@@ -38,11 +38,12 @@ class KPU_KMODEL(object):
             return None, None
         score = max(values)
         model_id = values.index(score)
-        self.lcd.display(img, oft=(30, 20))
         if score >= 0.7:
-            self.lcd.draw_string(5, 5, "id:%s" % model_id, self.lcd.GREEN)
+            img.draw_string(5, 5, "id:%s" % model_id,
+                            color=(0, 255, 0), scale=2)
+            self.lcd.display(img, oft=(30, 20))
             return model_id, int(round(score, 2) * 100)
-        self.lcd.draw_string(5, 5, "id:       ", self.lcd.GREEN)
+        self.lcd.display(img, oft=(30, 20))
         return None, None
 
     def __del__(self):
