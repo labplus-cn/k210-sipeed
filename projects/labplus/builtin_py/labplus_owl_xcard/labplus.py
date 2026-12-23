@@ -94,9 +94,16 @@ class AICamera(object):
         self.lcd.init(freq=15000000, invert=1)
         self.lcd.rotation(2)
         try:
-            background = image.Image('/flash/gansu.jpg', copy_to_fb=True)
-            self.lcd.display(background)
-            del background
+            from boot_animation import play
+            animated = play(self.lcd, self.uart)
+        except Exception as e:
+            print('[boot animation] unavailable:', e)
+            animated = False
+        try:
+            if not animated:
+                background = image.Image('/flash/gansu.jpg', copy_to_fb=True)
+                self.lcd.display(background)
+                del background
         except Exception as e:
             self.lcd.clear(lcd.BLUE)
             self.lcd.draw_string(lcd.width()//2-100,lcd.height()//2-4, "labplus AI Camera XCard", lcd.WHITE, lcd.BLUE) 

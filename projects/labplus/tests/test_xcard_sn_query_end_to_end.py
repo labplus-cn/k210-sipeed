@@ -95,7 +95,8 @@ class SnEndToEndTests(unittest.TestCase):
         node = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'XCardCamera')
         base = SimpleNamespace(SmartCamera=type(self.host), Pin=SimpleNamespace(P15=15, P16=16))
         env = {'_base': base, 'ONLINE': 2, 'FACE_NO_FACE': 0,
-               'FACE_UNREGISTERED': 1, 'FACE_REGISTERED': 2}
+               'FACE_UNREGISTERED': 1, 'FACE_REGISTERED': 2,
+               'FACE_DATA_USER': 0, 'FACE_DATA_BUILTIN': 1}
         exec(compile(ast.Module(body=[node], type_ignores=[]), str(path), 'exec'), env)
         self.host.__class__ = env['XCardCamera']
         self.host.mode = self.camera.k210.mode = 5

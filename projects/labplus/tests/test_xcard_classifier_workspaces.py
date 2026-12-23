@@ -14,6 +14,12 @@ PROJECT = Path(__file__).resolve().parents[1]
 SOURCE = PROJECT / 'builtin_py' / 'labplus_owl_xcard' / 'self_learning_classifier.py'
 
 
+def load_constants(tree, env):
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and all(isinstance(t, ast.Name) for t in node.targets):
+            exec(compile(ast.Module(body=[node], type_ignores=[]), '<constants>', 'exec'), env)
+
+
 def classifier_class(files):
     tree = ast.parse(SOURCE.read_text(encoding='utf-8'))
     cls = next(node for node in tree.body if isinstance(node, ast.ClassDef))
@@ -26,6 +32,50 @@ def classifier_class(files):
 
 
 class WorkspaceTests(unittest.TestCase):
+    def test_face_builtin_and_user_files_remain_separate(self):
+        source = PROJECT / 'builtin_py' / 'labplus_owl_xcard' / 'face_recognization.py'
+        tree = ast.parse(source.read_text(encoding='utf-8'))
+        env = {'time': SimpleNamespace(sleep_ms=lambda _: None)}
+        load_constants(tree, env)
+        node = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'Face_recognization')
+        exec(compile(ast.Module(body=[node], type_ignores=[]), str(source), 'exec'), env)
+        cls = env['Face_recognization']
+        original_open = open
+        with tempfile.TemporaryDirectory() as directory:
+            def mapped_open(path, *args, **kwargs):
+                return original_open(os.path.join(directory, str(path).rsplit('/', 1)[-1]), *args, **kwargs)
+            with patch('builtins.open', mapped_open), patch('os.listdir', lambda _: [e.name for e in os.scandir(directory)]):
+                builtin_path = '/flash/xcard_face_builtin.txt'
+                with open(builtin_path, 'w') as f:
+                    f.write('[9, 9]\n')
+                def user(workspace):
+                    obj = object.__new__(cls)
+                    obj.face_source = 0
+                    obj.record_path = '/flash/xcard_face_' + workspace + '.txt'
+                    obj.record_ftrs = []
+                    obj.init_data()
+                    obj.load_data()
+                    return obj
+                offline, online = user('offline'), user('creative')
+                offline.save_data([1, 1])
+                online.save_data([2, 2])
+                builtin = object.__new__(cls)
+                builtin.face_source = 1
+                builtin.builtin_ftrs = []
+                builtin.load_builtin_data()
+                self.assertEqual(builtin.builtin_ftrs, [[9, 9]])
+                camera, _ = load_camera('labplus_owl_xcard')
+                camera.fac = builtin
+                with self.assertRaises(RuntimeError):
+                    camera.process_cmd([0xaa, 0xbb, 1, 5, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+                offline.clear_data()
+                offline.save_data([3, 3])
+                self.assertEqual(user('offline').record_ftrs, [[3, 3]])
+                self.assertEqual(user('creative').record_ftrs, [[2, 2]])
+                builtin.builtin_ftrs = []
+                builtin.load_builtin_data()
+                self.assertEqual(builtin.builtin_ftrs, [[9, 9]])
+
     def test_face_registration_shows_one_status_and_rejects_duplicate(self):
         source = PROJECT / 'builtin_py' / 'labplus_owl_xcard' / 'face_recognization.py'
         tree = ast.parse(source.read_text(encoding='utf-8'))
@@ -33,8 +83,11 @@ class WorkspaceTests(unittest.TestCase):
         messages, stored = [], []
         env = {'gc': gc, 'time': SimpleNamespace(sleep_ms=lambda _: None, sleep=lambda _: None),
                'Draw_CJK_String': lambda text, *a, **kw: messages.append(text),
+               'Draw_Prompt_Line': lambda text, *a, **kw: messages.append(text) or 30,
+               'PROMPT_TEXT_COLOR': (255, 204, 0),
                'image': SimpleNamespace(get_affine_transform=lambda *a: None,
                                         warp_affine_ai=lambda *a: None)}
+        load_constants(tree, env)
         exec(compile(ast.Module(body=[node], type_ignores=[]), str(source), 'exec'), env)
         obj = object.__new__(env['Face_recognization'])
         obj.record_ftrs, obj.tmp_num, obj.face_num, obj.accuracy = [], 0, 2, 80
@@ -104,6 +157,7 @@ class WorkspaceTests(unittest.TestCase):
 
     def test_classifier_retraining_and_exit_keep_other_workspace(self):
         camera, env = load_camera('labplus_owl_xcard')
+        env['lcd'] = camera.lcd
         env['UNSUPPORTED_MODE_IDS'] = (2, 8, 10, 12, 13, 14, 15, 16, 20)
         files = {}
         cls = classifier_class(set())
@@ -162,11 +216,13 @@ class WorkspaceTests(unittest.TestCase):
                 for filename, classname, mode, attr, flag, field, first, second, replacement in cases:
                     with self.subTest(feature=classname):
                         camera, env = load_camera('labplus_owl_xcard')
+                        env['lcd'] = camera.lcd
                         env['UNSUPPORTED_MODE_IDS'] = (2, 8, 10, 12, 13, 14, 15, 16, 20)
                         source = PROJECT / 'builtin_py' / 'labplus_owl_xcard' / filename
                         tree = ast.parse(source.read_text(encoding='utf-8'))
                         node = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == classname)
                         module_env = {'time': SimpleNamespace(sleep_ms=lambda _: None)}
+                        load_constants(tree, module_env)
                         exec(compile(ast.Module(body=[node], type_ignores=[]), str(source), 'exec'), module_env)
                         cls = module_env[classname]
                         def factory(**kwargs):
@@ -196,6 +252,7 @@ class WorkspaceTests(unittest.TestCase):
 
     def test_color_switch_rerecord_exit_and_reload_preserve_both_datasets(self):
         camera, env = load_camera('labplus_owl_xcard')
+        env['lcd'] = camera.lcd
         env['UNSUPPORTED_MODE_IDS'] = (2, 8, 10, 12, 13, 14, 15, 16, 20)
         source = PROJECT / 'builtin_py' / 'labplus_owl_xcard' / 'color.py'
         tree = ast.parse(source.read_text(encoding='utf-8'))
@@ -206,6 +263,7 @@ class WorkspaceTests(unittest.TestCase):
         def color_factory(**kwargs):
             obj = object.__new__(cls)
             obj.record_path = kwargs['record_path']
+            obj.read_only = kwargs['read_only']
             obj.color_file_exits = 0
             obj.threshold_list = []
             obj.flag_add = 0
@@ -219,19 +277,53 @@ class WorkspaceTests(unittest.TestCase):
             def mapped_open(path, *args, **kwargs):
                 return original_open(os.path.join(directory, str(path).rsplit('/', 1)[-1]), *args, **kwargs)
             with patch('builtins.open', mapped_open), patch('os.listdir', lambda _: [e.name for e in os.scandir(directory)]):
-                camera._process_uart_frame(packet(1))
-                camera.color.save_data((1, 2, 3, 4, 5, 6))
+                with mapped_open('/flash/xcard_color_offline.txt', 'w') as f:
+                    f.write('(1, 2, 3, 4, 5, 6)\n')
                 camera._process_uart_frame(packet(2))
                 camera.color.save_data((7, 8, 9, 10, 11, 12))
                 camera._process_uart_frame(packet(1))
                 self.assertEqual(camera.color.threshold_list, [(1, 2, 3, 4, 5, 6)])
+                with self.assertRaises(RuntimeError):
+                    camera.process_cmd([0xaa, 0xbb, 1, 7, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0])
+                camera._process_uart_frame(packet(2))
                 camera.process_cmd([0xaa, 0xbb, 1, 7, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0])
                 camera.color.save_data((13, 14, 15, 16, 17, 18))
                 camera.switcherMode(1)
                 camera._process_uart_frame(packet(2))
-                self.assertEqual(camera.color.threshold_list, [(7, 8, 9, 10, 11, 12)])
-                camera._process_uart_frame(packet(1))
                 self.assertEqual(camera.color.threshold_list, [(13, 14, 15, 16, 17, 18)])
+                camera._process_uart_frame(packet(1))
+                self.assertEqual(camera.color.threshold_list, [(1, 2, 3, 4, 5, 6)])
+
+    def test_offline_color_missing_or_empty_fails_without_creating_data(self):
+        source = PROJECT / 'builtin_py' / 'labplus_owl_xcard' / 'color.py'
+        tree = ast.parse(source.read_text(encoding='utf-8'))
+        env = {'time': SimpleNamespace(sleep=lambda _: None, sleep_ms=lambda _: None),
+               'fm': SimpleNamespace(register=lambda *a, **kw: None,
+                                     fpioa=SimpleNamespace(GPIOHS0=0))}
+        load_constants(tree, env)
+        class GPIO:
+            GPIOHS0 = PULL_UP = 0
+            def __init__(self, *args): pass
+        env['GPIO'] = GPIO
+        node = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'Color')
+        exec(compile(ast.Module(body=[node], type_ignores=[]), str(source), 'exec'), env)
+        sensor = SimpleNamespace(RGB565=1, QVGA=2, reset=lambda **kw: None,
+                                 set_pixformat=lambda _: None, set_framesize=lambda _: None,
+                                 skip_frames=lambda _: None, run=lambda _: None)
+        original_open = open
+        with tempfile.TemporaryDirectory() as directory:
+            target = os.path.join(directory, 'xcard_color_offline.txt')
+            def mapped_open(path, *args, **kwargs):
+                return original_open(os.path.join(directory, str(path).rsplit('/', 1)[-1]), *args, **kwargs)
+            with patch('builtins.open', mapped_open), patch('os.listdir', lambda _: [e.name for e in os.scandir(directory)]):
+                with self.assertRaisesRegex(OSError, 'missing'):
+                    env['Color'](sensor=sensor, record_path='/flash/xcard_color_offline.txt', read_only=True)
+                self.assertFalse(os.path.exists(target))
+                with original_open(target, 'w'):
+                    pass
+                with self.assertRaisesRegex(OSError, 'empty'):
+                    env['Color'](sensor=sensor, record_path='/flash/xcard_color_offline.txt', read_only=True)
+                self.assertEqual(os.path.getsize(target), 0)
 
     def test_all_recording_features_select_separate_workspaces(self):
         camera, env = load_camera('labplus_owl_xcard')
@@ -267,11 +359,13 @@ class WorkspaceTests(unittest.TestCase):
                         tree = ast.parse(source.read_text(encoding='utf-8'))
                         node = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == classname)
                         env = {'time': SimpleNamespace(sleep_ms=lambda _: None)}
+                        load_constants(tree, env)
                         exec(compile(ast.Module(body=[node], type_ignores=[]), str(source), 'exec'), env)
                         cls = env[classname]
                         def make(workspace):
                             obj = object.__new__(cls)
                             obj.record_path = '/flash/' + classname + '_' + workspace + '.txt'
+                            obj.read_only = False
                             setattr(obj, flag, 0)
                             setattr(obj, data_field, [])
                             return obj
@@ -348,9 +442,11 @@ class WorkspaceTests(unittest.TestCase):
             tree = ast.parse(source.read_text(encoding='utf-8'))
             node = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == classname)
             env = {'time': SimpleNamespace(sleep_ms=lambda _: None)}
+            load_constants(tree, env)
             exec(compile(ast.Module(body=[node], type_ignores=[]), str(source), 'exec'), env)
             obj = object.__new__(env[classname])
             obj.record_path, obj.index = '/flash/current.txt', 2
+            obj.read_only = False
             setattr(obj, field, ['existing'])
             with self.subTest(feature=classname), patch('builtins.open', side_effect=OSError('flash full')):
                 with self.assertRaises(OSError):
