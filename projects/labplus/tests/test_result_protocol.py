@@ -28,7 +28,7 @@ class ResultProtocolTests(unittest.TestCase):
         self.assertEqual((host.qrcode.id, host.qrcode.info), (1, 'ok'))
 
     def test_no_line_clears_statistics(self):
-        for board in BOARDS:
+        for board in ('labplus_owl_2024',):
             with self.subTest(board=board):
                 host, camera, _, dev_uart, _ = pair(board)
                 host.mode = 13
@@ -38,6 +38,11 @@ class ResultProtocolTests(unittest.TestCase):
                 host._dispatch_uart_packet(dev_uart.frames[-1])
                 self.assertEqual(host.color_statistics.row_data1, [None]*5)
                 self.assertEqual(host.color_statistics.line_get_regression_data, [None]*8)
+
+    def test_xcard_reports_statistics_mode_unavailable(self):
+        _, camera, _, dev_uart, _ = pair('labplus_owl_xcard')
+        camera._process_uart_frame([0xAA, 0xBB, 1, 13, 1] + [0] * 9)
+        self.assertTrue(any(frame[3:6] == bytes((1, 0xFB, 13)) for frame in dev_uart.frames))
 
     def test_legacy_literal_is_data_not_code(self):
         host, _, _, _, _ = pair(BOARDS[0])

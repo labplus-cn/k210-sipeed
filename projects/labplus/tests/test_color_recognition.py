@@ -41,7 +41,9 @@ class ColorRecognitionTests(unittest.TestCase):
         scenarios = [([[2200, 100], [100]], 0),
                      ([[2200], [2500, 100]], 1),
                      ([[2000], [2000]], 0),
-                     ([[1999], []], None),
+                     ([[1999], []], 'board-dependent'),
+                     ([[999], []], None),
+                     ([[1000], []], 'board-dependent'),
                      ([[], []], None)]
         for board in BOARDS:
             for blob_sizes, expected in scenarios:
@@ -55,6 +57,8 @@ class ColorRecognitionTests(unittest.TestCase):
                                           copy=lambda **kwargs: roi)
                     color.sensor = SimpleNamespace(snapshot=lambda: img)
                     color.lcd = SimpleNamespace(display=lambda image: None)
+                    if expected == 'board-dependent':
+                        expected = 0 if board == 'labplus_owl_2024' else None
                     self.assertEqual(color.recognize(), expected)
 
 

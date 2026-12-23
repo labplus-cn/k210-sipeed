@@ -3,6 +3,7 @@
 
 import argparse
 from datetime import date
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -32,6 +33,9 @@ FLASH_END = 0x1000000
 XCARD_SONGTI_ADDR = 0x645000
 XCARD_SONGTI_SIZE = 0x200000
 SONGTI_RESOURCE = PROJECT / "k210_model" / "0x645000_songti.Dzk"
+XCARD_DIGIT_MODEL_ADDR = 0x610000
+XCARD_DIGIT_RESOURCE = PROJECT / "k210_model" / "uint8_mnist_cnn_model.kmodel"
+XCARD_DIGIT_SHA256 = "923e1c8464a8043468a483e071465c31480fe424660b999ebcbd6d73e492a291"
 XCARD_TARGET_MODEL_ADDR = 0xC50000
 XCARD_TARGET_RESOURCE = PROJECT / "k210_model" / "0xc50000_qingjiao3.kmodel"
 # KFlash adds a 5-byte boot header and a 32-byte SHA-256 digest.
@@ -129,13 +133,33 @@ def validate_partitions(partitions, flash_end=FLASH_END):
             raise ValueError(f"Flash partitions overlap: {previous[2]} and {current[2]}")
 
 
+def validate_xcard_digit_resource(expected):
+    """Check the known 112x112 CNN model and its XCard Flash boundary."""
+    if not expected or len(expected) > XCARD_SONGTI_ADDR + XCARD_SONGTI_SIZE - XCARD_DIGIT_MODEL_ADDR:
+        raise ValueError("XCard digit model is empty or exceeds its Flash region")
+    if hashlib.sha256(expected).hexdigest() != XCARD_DIGIT_SHA256:
+        raise ValueError("XCard digit model does not match the supported 112x112 CNN")
+
+
+def validate_xcard_digit_model(source):
+    """Require the supported CNN at its fixed offset in the Flash image."""
+    expected = XCARD_DIGIT_RESOURCE.read_bytes()
+    validate_xcard_digit_resource(expected)
+    with source.open("rb") as image:
+        image.seek(XCARD_DIGIT_MODEL_ADDR - MODEL_ADDR)
+        if image.read(len(expected)) != expected:
+            raise ValueError("XCard model image does not contain the expected CNN digit model at 0x610000")
+
+
 def prepare_xcard_models(source, destination):
-    """Clear the unused XCard font while preserving active Flash models."""
+    """Replace the old digit model and unused font with the XCard CNN."""
     offset = XCARD_SONGTI_ADDR - MODEL_ADDR
     font = SONGTI_RESOURCE.read_bytes()
     if len(font) != XCARD_SONGTI_SIZE:
         raise ValueError("Unexpected Songti font size; cannot prepare XCard model image")
     target_model = XCARD_TARGET_RESOURCE.read_bytes()
+    digit_model = XCARD_DIGIT_RESOURCE.read_bytes()
+    validate_xcard_digit_resource(digit_model)
     if not target_model:
         raise ValueError("XCard built-in target model is empty")
     with source.open("rb") as original:
@@ -150,6 +174,9 @@ def prepare_xcard_models(source, destination):
     with destination.open("r+b") as staged:
         staged.seek(offset)
         staged.write(b"\xff" * XCARD_SONGTI_SIZE)
+        staged.seek(XCARD_DIGIT_MODEL_ADDR - MODEL_ADDR)
+        staged.write(digit_model)
+    validate_xcard_digit_model(destination)
     return destination
 
 
@@ -247,6 +274,8 @@ def pack(args):
         raise ValueError("Firmware must be nonempty and end at or before 0x300000 with its boot header")
     if not 0 < models_size <= spiffs_addr - MODEL_ADDR:
         raise ValueError(f"Model image must be nonempty and end at or before 0x{spiffs_addr:X}")
+    if args.board == "owl_xcard" and not getattr(args, "strip_xcard_songti", False):
+        validate_xcard_digit_model(args.models)
 
     output = args.output.resolve()
     inputs = [args.firmware, args.models]

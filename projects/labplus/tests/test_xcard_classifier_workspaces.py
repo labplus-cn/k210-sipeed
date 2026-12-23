@@ -114,7 +114,7 @@ class WorkspaceTests(unittest.TestCase):
             def save(self, path): files[path] = self.value
         class Factory:
             def __call__(self, model, classes, samples): return Native()
-            def load(self, model, path): return Native(files[path]), 2, 18
+            def load(self, model, path): return Native(files[path]), 2, 20
         kpu = SimpleNamespace(classifier=Factory(), deinit=lambda _: None)
         def factory(**kwargs):
             obj = object.__new__(cls)
@@ -130,7 +130,7 @@ class WorkspaceTests(unittest.TestCase):
                 obj.load_classifier(obj.storage_path)
             return obj
         env['Self_learning_classifier'] = factory
-        packet = lambda slot: [0xaa, 0xbb, 1, 6, 1, 2, 18, 1, 60, 0xa5, 0xc7, slot, 0, 0]
+        packet = lambda slot: [0xaa, 0xbb, 1, 6, 1, 2, 20, 1, 60, 0xa5, 0xc7, slot, 0, 0]
         def train(value):
             camera.process_cmd([0xaa, 0xbb, 1, 6, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0])
             camera.slc.classifier.value = value
@@ -361,7 +361,7 @@ class WorkspaceTests(unittest.TestCase):
         observed = []
         env['Self_learning_classifier'] = lambda **kw: observed.append(kw) or object()
         for slot in (1, 2):
-            command = [0xaa, 0xbb, 1, 6, 1, 2, 18, 1, 60, 0xa5, 0xc7, slot, 0, 0]
+            command = [0xaa, 0xbb, 1, 6, 1, 2, 20, 1, 60, 0xa5, 0xc7, slot, 0, 0]
             camera.process_cmd(command)
         self.assertEqual([item['storage_path'] for item in observed],
                          ['/flash/xcard_slc_offline.classifier',

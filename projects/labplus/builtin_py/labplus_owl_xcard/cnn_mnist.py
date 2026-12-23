@@ -10,10 +10,11 @@ except ImportError:
 
 class CNN_MNIST:
     MODEL_ADDR = 0x610000
+    MODEL_INPUT_SIZE = 112
     ROI = (88, 48, 144, 144)
     MIN_CONTRAST = 100
     MIN_CONFIDENCE = 0.98
-    CONFIRM_FRAMES = 5
+    CONFIRM_FRAMES = 3
 
     def __init__(self, sensor, kpu, lcd):
         self.sensor, self.kpu, self.lcd = sensor, kpu, lcd
@@ -39,6 +40,19 @@ class CNN_MNIST:
                 raise RuntimeError('KPU_RELEASE_FAILED')
             raise
 
+    def _scores(self, gray):
+        model_img = gray.resize(self.MODEL_INPUT_SIZE, self.MODEL_INPUT_SIZE)
+        model_img.invert()
+        model_img.strech_char(1)
+        model_img.pix_to_ai()
+        output = self.kpu.forward(self.task, model_img)[:]
+        if len(output) != 10:
+            raise ValueError('CNN MNIST output must contain 10 values')
+        maximum = max(output)
+        weights = [math.exp(value - maximum) for value in output]
+        total = sum(weights)
+        return [value / total for value in weights]
+
     def recognize(self):
         img = self.sensor.snapshot()
         roi = img.copy(roi=self.ROI)
@@ -50,17 +64,9 @@ class CNN_MNIST:
         if contrast < self.MIN_CONTRAST:
             self.candidate, self.confirm_count = None, 0
         else:
-            model_img = gray.resize(112, 112)
-            model_img.invert()
-            model_img.strech_char(1)
-            model_img.pix_to_ai()
-            output = self.kpu.forward(self.task, model_img)[:]
-            if len(output) != 10:
-                raise ValueError('CNN MNIST output must contain 10 values')
-            maximum = max(output)
-            digit = output.index(maximum)
-            weights = [math.exp(value - maximum) for value in output]
-            confidence = weights[digit] / sum(weights)
+            scores = self._scores(gray)
+            confidence = max(scores)
+            digit = scores.index(confidence)
             if confidence < self.MIN_CONFIDENCE:
                 self.candidate, self.confirm_count = None, 0
                 label = '识别不确定'

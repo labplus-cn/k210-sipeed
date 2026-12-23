@@ -21,6 +21,11 @@ def load_model(board, filename, name):
     cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == name)
     env = {'gc': gc, 'Draw_CJK_String': lambda *a, **kw: None,
            'time': SimpleNamespace(sleep=lambda n: None, sleep_ms=lambda n: None)}
+    for node in tree.body:
+        if (isinstance(node, ast.Assign) and len(node.targets) == 1
+                and isinstance(node.targets[0], ast.Name)
+                and node.targets[0].id.startswith('FACE_RESULT_')):
+            env[node.targets[0].id] = ast.literal_eval(node.value)
     exec(compile(ast.Module(body=[cls], type_ignores=[]), str(path), 'exec'), env)
     return object.__new__(env[name])
 

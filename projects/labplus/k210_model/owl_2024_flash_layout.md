@@ -27,13 +27,13 @@ SPIFFS 的地址和大小取自 [3.1 板型配置](../config_board_labplus_owl_2
 | `0x645000` | `0x845000` | 2,097,152 | `songti.Dzk`，画布文字接口字库 |
 | `0x850000` | `0xA1ACBC` | 1,879,228 | `sipeed_learn_model` 自学习模型 |
 | `0xA50000` | `0xC206EA` | 1,902,314 | Noto Sans CJK 字库，供中文界面绘制使用 |
-| `0xC50000` | `0xE2F8C8` | 1,964,232 | `qingjiao3` KPU 分类模型；XCard 用作水果分拣识别内置模型 |
+| `0xC50000` | `0xE2F8C8` | 1,964,232 | `qingjiao3` 原路标模型；XCard 暂用作果蔬接口联调的占位模型，正式果蔬模型后续替换 |
 
-模型及字库读取地址分别可见 [人脸识别](../builtin_py/labplus_owl_2024/face_recognization.py)、[物体检测](../builtin_py/labplus_owl_2024/yolo_detect.py)、[MNIST](../builtin_py/labplus_owl_2024/mnist.py)、[自学习](../builtin_py/labplus_owl_2024/self_learning_classifier.py)、[3.1 旧路标调用](../builtin_py/labplus_owl_2024/guidepost.py)、[中文界面](../builtin_py/labplus_owl_2024/display.py)和 [画布文字](../builtin_py/labplus_owl_2024/labplus.py)。XCard 将同一 `0xC50000` 模型作为水果分拣 KPU 内置分类模型调用。
+模型及字库读取地址分别可见 [人脸识别](../builtin_py/labplus_owl_2024/face_recognization.py)、[物体检测](../builtin_py/labplus_owl_2024/yolo_detect.py)、[MNIST](../builtin_py/labplus_owl_2024/mnist.py)、[自学习](../builtin_py/labplus_owl_2024/self_learning_classifier.py)、[3.1 旧路标调用](../builtin_py/labplus_owl_2024/guidepost.py)、[中文界面](../builtin_py/labplus_owl_2024/display.py)和 [画布文字](../builtin_py/labplus_owl_2024/labplus.py)。XCard 目前从同一 `0xC50000` 地址加载占位模型，正式果蔬模型后续替换；占位模型的结果不能用于果蔬或好坏判断。
 
 ## 使用时的边界
 
 - `model_addr.txt` 中的 MNIST 地址已按实际镜像及源码更正为 `0x610000`；不要按旧记录的 `0x6F0000` 烧录，后者落在宋体字库范围内。
-- XCard 使用 CNN 手写数字模式 17，直接从 Flash `0x610000` 加载该模型，不从 SD 卡导入；Owl 2024 仍保留模式 2 并使用同一 Flash 模型地址。
+- XCard 默认打包会在临时镜像中将 112×112 KModel v4 CNN 模型写入 `[0x610000, 0x6964EC)`，覆盖原 MNIST 及部分 XCard 不使用的宋体区；其模式 17 从 Flash `0x610000` 加载该模型，不从 SD 卡加载。更新后仍需实机验证；3.1 原始镜像与旧模式 2 不受影响。
 - 项目中另有语音模型文件和轻量自学习模型文件，它们与合并镜像中对应地址的数据不一致，不能仅凭文件存在就认定已打包。当前 3.1 固件的语音识别初始化代码处于注释状态。
 - 这份布局只描述上述项目镜像和板型配置；实际设备可能烧录过不同版本，不能仅凭文档确定其当前 Flash 内容。

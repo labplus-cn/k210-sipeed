@@ -15,10 +15,14 @@ def load_camera(board):
     tree = ast.parse(path.read_text(encoding="utf-8"))
     nodes = [n for n in tree.body if isinstance(n, ast.Assign) and
              all(isinstance(t, ast.Name) for t in n.targets) and
-             isinstance(n.value, ast.Constant) and isinstance(n.value.value, int)]
+             ((isinstance(n.value, ast.Constant) and isinstance(n.value.value, int)) or
+              (len(n.targets) == 1 and n.targets[0].id == 'UNSUPPORTED_MODE_IDS' and
+               isinstance(n.value, ast.Tuple)))]
     nodes += [n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "AICamera"]
-    env = {"gc": gc, "time": SimpleNamespace(sleep=lambda _: None, sleep_ms=lambda _: None),
-           "sensor": SimpleNamespace(QVGA=1, RGB565=2)}
+    env = {"gc": gc, "time": SimpleNamespace(sleep=lambda _: None, sleep_ms=lambda _: None,
+                                               ticks_ms=lambda: 0, ticks_diff=lambda a, b: a - b),
+           "sensor": SimpleNamespace(QVGA=1, QQVGA=2, QQQVGA=3, QQQQVGA=4,
+                                     RGB565=5, GRAYSCALE=6)}
     exec(compile(ast.Module(body=nodes, type_ignores=[]), str(path), "exec"), env)
     camera = object.__new__(env["AICamera"])
     camera.k210 = camera.K210()
@@ -28,6 +32,7 @@ def load_camera(board):
     camera._uart_read_pending = lambda: None
     camera.lcd = SimpleNamespace(draw_string=lambda *a: None, WHITE=1, BLUE=2)
     camera.sensor = object()
+    camera._pixformat = env['sensor'].RGB565
     camera.kpu = object()
     for attr in camera._MODE_OBJECTS.values():
         setattr(camera, attr, None)
