@@ -125,8 +125,7 @@ class WorkspaceTests(unittest.TestCase):
             obj.sample_num = obj.requested_sample_num = kwargs['sample_num']
             obj.flag_add_class = obj.flag_add_sample = obj.flag_train = 0
             obj.classifier = Native()
-            obj.sensor = SimpleNamespace(snapshot=lambda: SimpleNamespace(
-                width=lambda: 320, draw_rectangle=lambda *a, **kw: None))
+            obj.sensor = SimpleNamespace(snapshot=lambda: object())
             obj.lcd = SimpleNamespace(display=lambda _: None)
             if obj._classifier_exists(obj.storage_path):
                 obj.load_classifier(obj.storage_path)
@@ -389,8 +388,7 @@ class WorkspaceTests(unittest.TestCase):
         obj.classifier, obj.model = Native(), 'model'
         obj.storage_path = '/flash/xcard_slc_offline.classifier'
         obj.flag_train = 1
-        obj.sensor = SimpleNamespace(snapshot=lambda: SimpleNamespace(
-            width=lambda: 320, draw_rectangle=lambda *a, **kw: None))
+        obj.sensor = SimpleNamespace(snapshot=lambda: object())
         obj.lcd = SimpleNamespace(display=lambda img: None)
         obj.kpu = SimpleNamespace(deinit=lambda model: events.append(('deinit', model)))
         obj.train()
@@ -453,8 +451,7 @@ class WorkspaceTests(unittest.TestCase):
             def __del__(self): events.append('release')
         obj.classifier = Native()
         obj.model, obj.storage_path = 'model', name
-        obj.sensor = SimpleNamespace(snapshot=lambda: SimpleNamespace(
-            width=lambda: 320, draw_rectangle=lambda *a, **kw: None))
+        obj.sensor = SimpleNamespace(snapshot=lambda: object())
         obj.lcd = SimpleNamespace(display=lambda img: None)
         loaded = SimpleNamespace(__del__=lambda: events.append('loaded release'))
         factory = SimpleNamespace(load=lambda model, path: (loaded, 2, 18))

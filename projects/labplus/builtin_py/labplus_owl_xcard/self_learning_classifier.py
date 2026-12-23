@@ -58,8 +58,7 @@ class Self_learning_classifier(object):
     
   # snapshot every class
   def _show_message(self, text):
-    # Draw after capture/inference so the banner never enters model input.
-    self.img.draw_rectangle((0, 0, self.img.width(), 40), color=(0, 0, 0), fill=True)
+    # Draw after capture/inference so the text never enters model input.
     Draw_CJK_String(text, 4, 4, self.img, color=PROMPT_TEXT_COLOR, scale=2)
     self.lcd.display(self.img)
 
