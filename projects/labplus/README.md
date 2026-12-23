@@ -295,6 +295,8 @@ XCard 不使用画布和宋体字库。默认打包在模型镜像临时副本�
 
 XCard 中文提示使用 Flash 中的默认 Noto Sans 字库。`Draw_CJK_String(..., scale=1)` 保持原字号；`scale` 还可设为 `2` 或 `3`，字形、字符间距和换行行距会按倍数放大。摄像头操作提示统一使用亮黄色（RGB `255,255,0`）；识别结果仍保留成功、未识别等状态颜色。字库本身固定，文字颜色仍由 `color` 参数指定。
 
+同屏查看三种字号效果，可运行 [XCard K210 字号对比示例](examples/display/xcard_cjk_scale_compare.py)。
+
 空间核对注意事项：
 
 - XCard 手写数字使用 CNN 模式 17，从 K210 Flash 地址 `0x610000` 加载模型；旧模式 2 已停用。XCard 打包将 112×112 KModel v4 CNN 模型写入该地址，固件对模型输出计算 Softmax；3.1 默认包仍保留其模式 2 资源。
