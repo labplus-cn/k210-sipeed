@@ -1,4 +1,5 @@
 import time
+from display import PROMPT_TEXT_COLOR
 
 BUILTIN_MODEL_ADDR = 0xC50000
 
@@ -40,7 +41,7 @@ class KPU_KMODEL(object):
         model_id = values.index(score)
         if score >= 0.7:
             img.draw_string(5, 5, "id:%s" % model_id,
-                            color=(0, 255, 0), scale=2)
+                            color=PROMPT_TEXT_COLOR, scale=2)
             self.lcd.display(img, oft=(30, 20))
             return model_id, int(round(score, 2) * 100)
         self.lcd.display(img, oft=(30, 20))

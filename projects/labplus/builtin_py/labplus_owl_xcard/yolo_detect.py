@@ -1,4 +1,5 @@
 import time
+from display import PROMPT_TEXT_COLOR
 
 class YOLO_DETECT(object):
     def __init__(self,sensor,kpu,lcd):
@@ -31,11 +32,29 @@ class YOLO_DETECT(object):
         if code:
             for i in code:
                 img.draw_rectangle(i.rect(), color=(0,255,0), thickness=2)
-                img.draw_string(
-                    i.x(), i.y(), self.classes[i.classid()],
-                    color=(0, 255, 0), scale=2
-                )
-                # print(i.classid())
+            # Built-in ASCII font is 8x12; 2x labels occupy 16x24 per character.
+            # Give each label a non-overlapping slot nearest its detection box.
+            occupied = []
+            for i in code:
+                label = self.classes[i.classid()]
+                width, height = len(label) * 16, 24
+                max_x = max(0, img.width() - width)
+                preferred_x = min(max(0, i.x()), max_x)
+                rows = sorted(range(0, img.height() - height + 1, 28),
+                              key=lambda y: abs(y - i.y()))
+                placed = False
+                for y in rows:
+                    for x in (preferred_x, 0, max_x):
+                        if all(x + width <= left or x >= right or
+                               y + height <= top or y >= bottom
+                               for left, top, right, bottom in occupied):
+                            img.draw_string(x, y, label, color=PROMPT_TEXT_COLOR,
+                                            scale=2, mono_space=1)
+                            occupied.append((x, y, x + width, y + height))
+                            placed = True
+                            break
+                    if placed:
+                        break
             self.lcd.display(img)
             return code[0].classid(),int(round(code[0].value(),2)*100),code[0].objnum()
             # return code[0].classid(),int(round(code[0].value(),2)*100)

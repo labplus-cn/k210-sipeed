@@ -2,10 +2,11 @@ import gc
 import math
 
 try:
-    from display import Draw_CJK_String
+    from display import Draw_CJK_String, PROMPT_TEXT_COLOR
 except ImportError:
     # Allows host-side source checks without the K210 display module.
     Draw_CJK_String = None
+    PROMPT_TEXT_COLOR = (255, 255, 0)
 
 
 class CNN_MNIST:
@@ -83,9 +84,9 @@ class CNN_MNIST:
                     label = '确认中 %d/%d' % (self.confirm_count, self.CONFIRM_FRAMES)
         img.draw_rectangle(self.ROI, color=color, thickness=2)
         if Draw_CJK_String is None:
-            img.draw_string(4, 3, label, color=color, scale=2)
+            img.draw_string(4, 3, label, color=PROMPT_TEXT_COLOR, scale=2)
         else:
-            Draw_CJK_String(label, 4, 3, img, color=color)
+            Draw_CJK_String(label, 4, 3, img, color=PROMPT_TEXT_COLOR)
         self.lcd.display(img)
         gc.collect()
         return result, score

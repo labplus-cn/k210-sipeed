@@ -57,6 +57,12 @@ class Self_learning_classifier(object):
         raise
     
   # snapshot every class
+  def _show_message(self, text):
+    # Draw after capture/inference so the banner never enters model input.
+    self.img.draw_rectangle((0, 0, self.img.width(), 40), color=(0, 0, 0), fill=True)
+    Draw_CJK_String(text, 4, 4, self.img, color=PROMPT_TEXT_COLOR, scale=2)
+    self.lcd.display(self.img)
+
   def start_new_training(self):
     if self.flag_add_class or self.flag_add_sample or self.flag_train:
         raise RuntimeError('classifier training already in progress')
@@ -75,43 +81,38 @@ class Self_learning_classifier(object):
     self.flag_add_sample = 0
     # while True:
     self.img = self.sensor.snapshot()
-    Draw_CJK_String('按S1键按顺序添加分类图片', 40, 5, self.img, color=PROMPT_TEXT_COLOR)
     if self.key.value() == 0:
         time.sleep_ms(30)
         if self.key.value() == 0:
           index = self.classifier.add_class_img(self.img)
-          # print("add class self.img:", index)
-          Draw_CJK_String('添加分类图片，id：{0}'.format(index), 40, 20, self.img, color=(0, 255, 0))
-          self.lcd.display(self.img)
+          self._show_message('类别已添加 ID:{0}'.format(index))
           time.sleep_ms(3000)
           if index >= self.class_num-1:
             # print("Add class self.img successed.")
             del self.img
             self.flag_add_class = 0
             self.flag_add_sample = 1
-            return
-    self.lcd.display(self.img)
+          return
+    self._show_message('按S1依次录入类别')
    
   # capture self.img
   def add_sample_img(self):
     self.flag_add_sample = 1
     # while True:
     self.img = self.sensor.snapshot()
-    Draw_CJK_String('按S2键添加训练集图片', 40, 5, self.img, color=PROMPT_TEXT_COLOR)
     if self.key_b.value() == 0:
         time.sleep_ms(30)
         if self.key_b.value() == 0:
           index = self.classifier.add_sample_img(self.img)
-          Draw_CJK_String('添加训练集图片{0}'.format(index+1), 40, 20, self.img, color=(0, 0, 200))
-          self.lcd.display(self.img)
+          self._show_message('已采集样本:{0}'.format(index+1))
           time.sleep_ms(2000)
           if index >= self.sample_num-1:
             print("Add sample self.img successed.")
             # del self.img
             self.flag_add_sample = 0
             self.flag_train=1
-            return
-    self.lcd.display(self.img)
+          return
+    self._show_message('按S2录入训练样本')
 
   # train
   def train(self):
@@ -123,27 +124,23 @@ class Self_learning_classifier(object):
   def predict(self):
     gc.collect()
     self.img = self.sensor.snapshot()
-    Draw_CJK_String('识别中...', 40, 5, self.img, color=PROMPT_TEXT_COLOR)
     res_index = None
     min_dist = None
     res_index, min_dist = self.classifier.predict(self.img)
     if res_index >= 0 and min_dist <= self.threshold :
         
       if(min_dist <= self.threshold):
-        Draw_CJK_String('识别到id:{0}'.format(res_index), 40, 20, self.img, color=(0, 255, 0))
+        self._show_message('识别到 ID:{0}'.format(res_index))
         print('识别到id:{0}'.format(res_index))
-        self.lcd.display(self.img)
         return res_index,min_dist
     else:
-        Draw_CJK_String('未识别到', 40, 20, self.img, color=(0, 255, 0))
-        self.lcd.display(self.img)
+        self._show_message('未识别到')
         return None,None
 
   def save_classifier(self, name="classes.classifier"):
     self.classifier.save(name)
     self.img = self.sensor.snapshot()
-    Draw_CJK_String('保存模型成功', 40, 40, self.img, color=(0, 200, 0))
-    self.lcd.display(self.img)
+    self._show_message('保存模型成功')
     time.sleep_ms(1500)
 
   def _classifier_exists(self, name):
@@ -159,14 +156,12 @@ class Self_learning_classifier(object):
       if self.storage_path is not None and self.class_num != 2:
         raise ValueError('saved workspace classifier is not binary')
       self.img = self.sensor.snapshot()
-      Draw_CJK_String('载入已保存模型', 40, 40, self.img, color=(0, 200, 0))
-      self.lcd.display(self.img)
+      self._show_message('载入已保存模型')
       time.sleep_ms(1500)
       return True
     else:
       self.img = self.sensor.snapshot()
-      Draw_CJK_String('模型文件不存在', 40, 40, self.img, color=(180, 0, 0))
-      self.lcd.display(self.img)
+      self._show_message('模型文件不存在')
       time.sleep_ms(1500)
       return False
   

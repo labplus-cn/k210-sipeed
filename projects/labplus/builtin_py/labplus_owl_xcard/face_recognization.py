@@ -6,7 +6,7 @@ import time
 from Maix import GPIO
 import gc
 from fpioa_manager import fm
-from display import Draw_CJK_String, PROMPT_TEXT_COLOR
+from display import Draw_CJK_String, Draw_Prompt_Line, PROMPT_TEXT_COLOR
 
 FACE_RESULT_NO_FACE = 0x00
 FACE_RESULT_UNREGISTERED = 0x01
@@ -76,7 +76,6 @@ class Face_recognization(object):
             img = self.sensor.snapshot()
             self.clock.tick()
             code = self.kpu.run_yolo2(self.task_fd, img)
-            Draw_CJK_String('按S1键添加人脸数据', 40, 5, img, color=PROMPT_TEXT_COLOR)
             
             if code:
                 for i in code:
@@ -111,6 +110,7 @@ class Face_recognization(object):
                     # 4、calculate face feature vector
                     fmap = self.kpu.forward(self.task_fe, self.img_face)
                     feature = self.kpu.face_encode(fmap[:])
+                    status_y = Draw_Prompt_Line('按S1键添加人脸数据', 4, 5, img)
                     # 5、人脸数据存入库中
                     if self.key.value() == 0:
                         time.sleep_ms(30)
@@ -120,13 +120,14 @@ class Face_recognization(object):
                             self.save_data(self.record_ftr)
                             # print("add a face.")
                             # a = img.draw_string(5,15, "Add a face, id={0}".format(tmp_num), color=(0, 255, 0), scale=1)
-                            Draw_CJK_String('添加人脸数据, id={0}'.format(tmp_num), 40, 20, img, color=(0, 255, 0))
+                            Draw_CJK_String('添加人脸数据, id={0}'.format(tmp_num), 4, status_y, img, color=PROMPT_TEXT_COLOR)
                             self.lcd.display(img)
                             time.sleep(3)
                             tmp_num = tmp_num + 1
                             if tmp_num >= self.face_num:
                                 return
                     break 
+            Draw_Prompt_Line('按S1键添加人脸数据', 4, 5, img)
             a = self.lcd.display(img)
             gc.collect()     
             
@@ -136,7 +137,6 @@ class Face_recognization(object):
         img = self.sensor.snapshot()
         self.clock.tick()
         code = self.kpu.run_yolo2(self.task_fd, img)
-        Draw_CJK_String('按S1键添加人脸数据', 40, 5, img, color=PROMPT_TEXT_COLOR)
         
         if code:
             for i in code:
@@ -173,6 +173,7 @@ class Face_recognization(object):
                 feature = self.kpu.face_encode(fmap[:])
                 registered = any(self.kpu.face_compare(record, feature) > self.accuracy
                                  for record in self.record_ftrs)
+                status_y = Draw_Prompt_Line('按S1键添加人脸数据', 4, 5, img)
                 # 5、人脸数据存入库中
                 if not registered and self.key.value() == 0:
                     time.sleep_ms(30)
@@ -181,7 +182,7 @@ class Face_recognization(object):
                         self.record_ftr = feature
                         self.record_ftrs.append(self.record_ftr)
                         registered = True
-                        Draw_CJK_String('已标注', 40, 20, img, color=(0, 255, 0))
+                        Draw_CJK_String('已标注', 4, status_y, img, color=PROMPT_TEXT_COLOR)
                         self.lcd.display(img)
                         time.sleep(3)
                         self.tmp_num = self.tmp_num + 1
@@ -190,22 +191,23 @@ class Face_recognization(object):
                             self.flag_add = 2
                             return
                         break
-                Draw_CJK_String('已标注' if registered else '未标注', 40, 20, img,
-                                color=(0, 255, 0) if registered else (255, 0, 0))
+                Draw_CJK_String('已标注' if registered else '未标注', 4, status_y, img,
+                                color=PROMPT_TEXT_COLOR)
                 break 
         else:
-            Draw_CJK_String('检测中', 40, 20, img, color=PROMPT_TEXT_COLOR)
+            status_y = Draw_Prompt_Line('按S1键添加人脸数据', 4, 5, img)
+            Draw_CJK_String('检测中', 4, status_y, img, color=PROMPT_TEXT_COLOR)
         a = self.lcd.display(img)
         gc.collect()     
 
     def face_recognize(self):
         img = self.sensor.snapshot()
-        Draw_CJK_String('识别中...', 40, 5, img, color=PROMPT_TEXT_COLOR)
         self.clock.tick()
         code = self.kpu.run_yolo2(self.task_fd, img)
         result_status = FACE_RESULT_NO_FACE
         face_id = None
         max_score = None
+        result_text = None
         if code:
             for i in code:
                 gc.collect()
@@ -251,17 +253,18 @@ class Face_recognization(object):
                         max_score = scores[k]
                         index = k
                 if max_score > self.accuracy:  # 最大相似度值大于给定阈值
-                    a = img.draw_string(i.x(), i.y(), ("%s :%2.1f" % (
-                        self.names[index], max_score)), color=(0, 255, 0), scale=2)
+                    result_text = "%s :%2.1f" % (self.names[index], max_score)
                     result_status = FACE_RESULT_REGISTERED
                     face_id = index
                 else:
-                    a = img.draw_string(i.x(), i.y(), ("X :%2.1f" % (
-                        max_score)), color=(255, 0, 0), scale=2)
+                    result_text = "X :%2.1f" % max_score
                     result_status = FACE_RESULT_UNREGISTERED
                 break 
             # fps = self.clock.fps()
             # print("%2.1f fps" % fps)
+        status_y = Draw_Prompt_Line('识别中...', 4, 5, img)
+        if result_text is not None:
+            img.draw_string(4, status_y, result_text, color=PROMPT_TEXT_COLOR, scale=2)
         a = self.lcd.display(img)
         gc.collect()    
         return result_status, face_id, max_score

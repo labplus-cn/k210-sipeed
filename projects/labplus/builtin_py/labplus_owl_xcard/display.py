@@ -155,3 +155,8 @@ def Draw_CJK_String(s, x, y, img, color=(255, 255, 255), scale=2, max_width=None
         x += advance
         str_width += advance
     return (max(0, str_width - scale), (x - scale, y))
+
+def Draw_Prompt_Line(s, x, y, img):
+    """Draw a 2x prompt and return a safe y position for the next line."""
+    _, (_, last_y) = Draw_CJK_String(s, x, y, img, color=PROMPT_TEXT_COLOR, scale=2)
+    return last_y + max(font_noto_sans.Y_height, font_noto_sans.height) * 2 + 4
