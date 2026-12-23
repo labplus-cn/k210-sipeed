@@ -40,7 +40,7 @@ font_noto_sans = Font(font_address=0xa50000)
 # 统一的高对比提示文字颜色（RGB888：亮黄色）。
 PROMPT_TEXT_COLOR = (255, 255, 0)
 
-def Draw_CJK_String(s, x, y, img, color=(255, 255, 255), scale=1):
+def Draw_CJK_String(s, x, y, img, color=(255, 255, 255), scale=1, max_width=None):
     """Draw_CJK_String 在img上显示unicode字符串,支持CJK字符集
     
     Parameters
@@ -57,6 +57,8 @@ def Draw_CJK_String(s, x, y, img, color=(255, 255, 255), scale=1):
         RGB888, by default (255, 255, 255)
     scale : int, optional
         字号缩放倍数，只支持 1、2、3，默认为 1
+    max_width : int, optional
+        单行最大宽度（像素）；默认从 x 绘制到图像右边界，超出后自动换行
     
     Returns
     -------
@@ -76,37 +78,57 @@ def Draw_CJK_String(s, x, y, img, color=(255, 255, 255), scale=1):
     font = font_noto_sans
     if font is None:
         raise Exception('font load failed')
-    row = 0
     str_width = 0
     anchor = x
+    image_width = img.width()
+    image_height = img.height()
+    if max_width is not None:
+        if type(max_width) is not int or max_width <= 0:
+            raise ValueError('max_width must be a positive integer')
+        line_limit = min(image_width, anchor + max_width)
+    else:
+        line_limit = image_width
+    line_height = max(font.Y_height, font.height) * scale
+    glyph_height = font.height * scale
     last = None
     # 从s中取字符
     for c in s:
         # 处理连续的\r\n
         if last == '\r' and c == '\n':
+            last = c
             continue
         # 处理\r或\n
-        if c == '\r' or c == '\n':    
+        if c == '\r' or c == '\n':
+            next_y = y + line_height
+            if next_y + glyph_height > image_height:
+                break
             x = anchor
-            y = y + font.Y_height * scale
+            y = next_y
+            last = c
+            continue
         # 获取字符位图
         data = font.GetCharacterData(c)
         last = c
         # 无数据的字符跳过一个字体字符宽度
         if data is None:
-            x = x + font.width * scale
+            advance = font.width * scale
+            if x > anchor and x + advance > line_limit:
+                next_y = y + line_height
+                if next_y + glyph_height > image_height:
+                    break
+                x = anchor
+                y = next_y
+            x += advance
+            str_width += advance
             continue
         width, bytes_per_line = ustruct.unpack('HH', data[:4]) # width,字符宽度,字符每行占用的字节数
-        # print('character [%d]: width = %d, bytes_per_line = %d' % (ord(c), width, bytes_per_line))
-        # 超出边界自动换行,到达末端后自动归零
-        '''
-        if x > img.width() - width:
-            str_width +=img.width() - x
-            x = 0
-            row += 1
-            y += font.height
-            if y > (img.height() - font.height)+0: y, row = 0, 0
-        '''
+        advance = (width + 1) * scale
+        if x > anchor and x + advance > line_limit:
+            next_y = y + line_height
+            if next_y + glyph_height > image_height:
+                break
+            x = anchor
+            y = next_y
     
         for h in range(0, font.height):
             w = 0
@@ -123,10 +145,13 @@ def Draw_CJK_String(s, x, y, img, color=(255, 255, 255), scale=1):
                         cy = y + h * scale
                         for dy in range(scale):
                             for dx in range(scale):
-                                img.set_pixel(cx + dx, cy + dy, color)
+                                px, py = cx + dx, cy + dy
+                                if (0 <= px < line_limit and px < image_width
+                                        and 0 <= py < image_height):
+                                    img.set_pixel(px, py, color)
                     mask = mask << 1
                 w = w + 8
                 i = i + 1
-        x = x + (width + 1) * scale
-        str_width += (width + 1) * scale
-    return (str_width - scale, (x - scale, y))
+        x += advance
+        str_width += advance
+    return (max(0, str_width - scale), (x - scale, y))

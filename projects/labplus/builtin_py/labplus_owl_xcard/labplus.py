@@ -612,9 +612,15 @@ class AICamera(object):
                     self._freq, self._dual_buff = freq, dual
                 elif(CMD[3]==FACTORY_MODE and CMD[4]==0x01):
                     str_temp = bytes(CMD[9:-1])
-                    _str = str(str_temp.decode('UTF-8','ignore'))
-                    sn = eval(_str)[0]
+                    _str = str(str_temp.decode('UTF-8'))
+                    values = eval(_str)
+                    if not isinstance(values, list) or len(values) != 1 or not isinstance(values[0], str):
+                        raise ValueError('invalid factory SN payload')
+                    sn = values[0]
+                    if '\r' in sn or '\n' in sn:
+                        raise ValueError('SN cannot contain a line break')
                     self.sn_write(sn)
+                    self.tf_sn = str(sn)
                     
     def uart_listen(self):
         num = 0
@@ -906,34 +912,17 @@ class AICamera(object):
         self.btn_B_status = self.btn_B.is_pressed() 
     
     def sn_write(self,sn):
-        for v in os.listdir('/'):
-            if v == 'flash':
-                with open("/flash/_sn.txt", "w") as f:
-                    f.close()
-            
-                with open("/flash/_sn.txt", "a") as f:
-                    f.write(str(sn))
-                    f.write("\n")
-                    f.close()
+        with open("/flash/_sn.txt", "w") as f:
+            f.write(str(sn))
+            f.write("\n")
+        return str(sn)
         
     def sn_read(self):
-        flag = False
-        sn =  ''
-        for v in os.listdir('/'):
-            if v == 'flash': 
-                for v in os.listdir('/flash'):
-                    if v == '_sn.txt':
-                        flag = True
-                        break
-            
-            if(flag):
-                with open("/flash/_sn.txt", "r") as f:
-                    sn = f.readline().rstrip()
-                    f.close()
-                
-                return sn
-            else:
-                return ''
+        try:
+            with open("/flash/_sn.txt", "r") as f:
+                return f.readline().rstrip("\r\n")
+        except OSError:
+            return ''
     
        
     
