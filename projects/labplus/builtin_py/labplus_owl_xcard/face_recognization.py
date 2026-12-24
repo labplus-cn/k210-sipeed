@@ -335,9 +335,8 @@ class Face_recognization(object):
     def load_builtin_data(self):
         """Load the one optional, read-only built-in identity database.
 
-        The file is intentionally absent until product face records are
-        supplied. Its absence means an empty built-in database, not a fallback
-        to a workspace's user records.
+        The default XCard filesystem includes the built-in records. A missing
+        file means an empty database and never falls back to user records.
         """
         try:
             f = open(BUILTIN_FACE_RECORD_PATH, "r")

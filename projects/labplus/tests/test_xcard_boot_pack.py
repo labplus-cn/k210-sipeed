@@ -13,6 +13,16 @@ spec.loader.exec_module(pack)
 
 
 class BootFilesystemPackagingTests(unittest.TestCase):
+    def test_face_database_validation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'faces.txt'
+            path.write_text("bytearray(b'abc')\nbytearray(b'def')\n", encoding='utf-8')
+            self.assertEqual(pack.validate_xcard_face_database(path), (2, 3))
+            for invalid in ("bytearray(b'abc')\nbytearray(b'd')\n", "print('x')\n", ''):
+                path.write_text(invalid, encoding='utf-8')
+                with self.assertRaises(ValueError):
+                    pack.validate_xcard_face_database(path)
+
     def test_default_xcard_stages_frames_without_changing_source(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -32,6 +42,9 @@ class BootFilesystemPackagingTests(unittest.TestCase):
             for name in pack.XCARD_BOOT_FRAME_NAMES:
                 self.assertEqual((dest / name).read_bytes(), (pack.XCARD_BOOT_FRAMES / name).read_bytes())
                 self.assertFalse((source / name).exists())
+            self.assertEqual((dest / pack.XCARD_FACE_DATABASE.name).read_bytes(),
+                             pack.XCARD_FACE_DATABASE.read_bytes())
+            self.assertFalse((source / pack.XCARD_FACE_DATABASE.name).exists())
 
     def test_missing_or_conflicting_frame_is_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -74,7 +87,8 @@ class BootFilesystemPackagingTests(unittest.TestCase):
                  patch.object(pack, 'validate_xcard_target_model'), patch.object(pack, 'generate_spiffs', generate), \
                  patch.object(pack, 'write_kfpkg', write):
                 pack.pack(args)
-                self.assertEqual(observed[-1], {'gansu.jpg', *pack.XCARD_BOOT_FRAME_NAMES})
+                self.assertEqual(observed[-1], {'gansu.jpg', pack.XCARD_FACE_DATABASE.name,
+                                                *pack.XCARD_BOOT_FRAME_NAMES})
                 args.fs_dir = custom
                 pack.pack(args)
                 self.assertEqual(observed[-1], {'custom.txt'})

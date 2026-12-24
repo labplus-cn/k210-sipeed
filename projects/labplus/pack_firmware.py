@@ -2,6 +2,7 @@
 """Build and package Labplus K210 firmware, models and filesystem images."""
 
 import argparse
+import ast
 from datetime import date
 import hashlib
 import json
@@ -42,6 +43,7 @@ XCARD_TARGET_RESOURCE = PROJECT / "k210_model" / "0xc50000_qingjiao3.kmodel"
 XCARD_TARGET_INPUT_SHAPE = (192, 192, 3)
 XCARD_BOOT_FRAMES = PROJECT / "examples" / "xcard_boot_animation" / "frames"
 XCARD_BOOT_FRAME_NAMES = tuple(f"xboot{i}.jpg" for i in range(3))
+XCARD_FACE_DATABASE = PROJECT / "spiffs" / "owl_xcard" / "xcard_face_builtin.txt"
 XCARD_UNUSED_FILES = (
     "logo.jpg", "logo320.jpg", "startup.jpg", "white240.jpg", "white320.jpg",
     *(f"dog/dog{i}.jpg" for i in range(1, 5)),
@@ -125,8 +127,33 @@ def generate_spiffs(source, image, config_path, config, executable=None):
         os.replace(staged, image)
 
 
+def validate_xcard_face_database(path):
+    """Check the on-device bytearray literal format without executing it."""
+    if not path.is_file():
+        raise ValueError(f"XCard built-in face database missing: {path}")
+    lines = path.read_text(encoding="utf-8").splitlines()
+    if not 1 <= len(lines) <= 256:
+        raise ValueError("XCard built-in face database must contain 1 to 256 records")
+    dimension = None
+    for line in lines:
+        try:
+            node = ast.parse(line, mode="eval").body
+        except SyntaxError as error:
+            raise ValueError("Invalid XCard built-in face record") from error
+        if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+                and node.func.id == "bytearray" and len(node.args) == 1
+                and not node.keywords and isinstance(node.args[0], ast.Constant)
+                and isinstance(node.args[0].value, bytes)):
+            raise ValueError("Invalid XCard built-in face record")
+        size = len(node.args[0].value)
+        if not 1 <= size <= 512 or (dimension is not None and size != dimension):
+            raise ValueError("Invalid XCard built-in face feature length")
+        dimension = size
+    return len(lines), dimension
+
+
 def stage_xcard_default_filesystem(source, destination):
-    """Add XCard's boot frames to a temporary copy of the default resources."""
+    """Add XCard's boot frames and built-in face database to default resources."""
     if not source.is_dir():
         raise ValueError(f"SPIFFS source directory not found: {source}")
     for name in XCARD_BOOT_FRAME_NAMES:
@@ -135,6 +162,9 @@ def stage_xcard_default_filesystem(source, destination):
             raise ValueError(f"XCard boot frame missing or empty: {frame}")
         if (source / name).exists():
             raise ValueError(f"SPIFFS source conflicts with XCard boot frame: {name}")
+    validate_xcard_face_database(XCARD_FACE_DATABASE)
+    if (source / XCARD_FACE_DATABASE.name).exists():
+        raise ValueError("SPIFFS source conflicts with XCard built-in face database")
     shutil.copytree(source, destination)
     for name in XCARD_UNUSED_FILES:
         path = destination / name
@@ -142,6 +172,7 @@ def stage_xcard_default_filesystem(source, destination):
             path.unlink()
     for name in XCARD_BOOT_FRAME_NAMES:
         shutil.copy2(XCARD_BOOT_FRAMES / name, destination / name)
+    shutil.copy2(XCARD_FACE_DATABASE, destination / XCARD_FACE_DATABASE.name)
     return destination
 
 

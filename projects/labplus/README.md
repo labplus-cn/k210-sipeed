@@ -101,7 +101,7 @@ XCard 摄像头支持离线作品和自由创作分别保存人脸特征、颜�
 | 颜色数据 | `/flash/xcard_color_offline.txt`（内置阈值占位，只读） | `/flash/xcard_color_creative.txt`（用户录入） |
 | 自学习分类器 | `/flash/xcard_slc_offline.classifier` 及其保存槽 | `/flash/xcard_slc_creative.classifier` 及其保存槽 |
 
-人脸预留一份全局只读内置库 `/flash/xcard_face_builtin.txt`，供两个工作区共享。人脸初始化帧的第 8 个数据字段（从 1 开始）选择数据来源：`0` 用户库、`1` 内置库，每次只能选择一个。选择用户库时，录入只更新当前工作区用户库；选择内置库时拒绝录入。内置库文件当前未提供，缺失时按空库处理；产品数据的生成和部署方式后续确定。识别结果仍使用三态首字段，已标注状态的第 4 个结果字段返回命中来源（`0` 用户、`1` 内置）；其它状态为 `0xFF`。
+人脸使用一份全局只读内置库 `/flash/xcard_face_builtin.txt`，供两个工作区共享。默认 XCard 文件系统打包该库，当前包含两条人脸特征记录。源文件位于 `spiffs/owl_xcard/xcard_face_builtin.txt`。人脸初始化帧的第 8 个数据字段（从 1 开始）选择数据来源：`0` 用户库、`1` 内置库，每次只能选择一个。选择用户库时，录入只更新当前工作区用户库；选择内置库时拒绝录入。内置库文件缺失时按空库处理。识别结果仍使用三态首字段，已标注状态的第 4 个结果字段返回命中来源（`0` 用户、`1` 内置）；其它状态为 `0xFF`。
 
 离线颜色内置数据预留在 `/flash/xcard_color_offline.txt`，当前尚未提供产品蓝、绿阈值；文件缺失或为空时颜色模式初始化失败。该文件只读，生成、校准和部署方式后续确定。自由创作和数据检测共用在线用户颜色文件，重新录入只覆盖该文件。
 
@@ -286,7 +286,7 @@ python3 pack_firmware.py -b owl_xcard
 
 默认使用 `build/owl_xcard/labplus.bin`，输出 `build/owl_xcard/labplus_owl_xcard_package-YYYY-MM-DD.kfpkg`。Linux 或 WSL 下可添加 `--build` 先编译固件。默认打包将 `uint8_mnist_cnn_model.kmodel` 写入 K210 Flash `0x610000`，并校验打包后的模型内容。
 
-默认生成的 XCard SPIFFS 镜像还包含[三帧开机动画图片](examples/xcard_boot_animation/README.md)。显式指定 `--fs-dir` 或 `--spiffs` 时按指定资源生成或使用镜像，不自动添加图片。刷写完整文件系统镜像会替换摄像头已有文件，包含人脸、颜色和分类器数据，应先备份。
+默认生成的 XCard SPIFFS 镜像还包含[三帧开机动画图片](examples/xcard_boot_animation/README.md)和内置人脸库。显式指定 `--fs-dir` 或 `--spiffs` 时按指定资源生成或使用镜像，不自动添加这些资源。刷写完整文件系统镜像会替换摄像头已有文件，包含人脸、颜色和分类器数据，应先备份。
 
 仅生成 XCard 文件系统镜像可运行 `python3 pack_firmware.py -b owl_xcard --filesystem-only`。默认输出 `build/owl_xcard/maixpy_spiffs.img`，烧录地址为 `0xF00000`。默认打包保留 XCard 使用的 `gansu.jpg` 和三帧开机图片，排除其他板型使用的图片。指定 `--fs-dir` 时按指定目录原样生成，也可用 `--output` 指定镜像路径。
 

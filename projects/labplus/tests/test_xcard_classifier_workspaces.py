@@ -40,6 +40,22 @@ def classifier_class(files):
 
 
 class WorkspaceTests(unittest.TestCase):
+    def test_packaged_builtin_faces_load_as_feature_buffers(self):
+        source = PROJECT / 'builtin_py' / 'labplus_owl_xcard' / 'face_recognization.py'
+        database = PROJECT / 'spiffs' / 'owl_xcard' / 'xcard_face_builtin.txt'
+        tree = ast.parse(source.read_text(encoding='utf-8'))
+        env = {'time': SimpleNamespace(sleep_ms=lambda _: None),
+               'open': lambda path, mode: database.open(mode)}
+        load_constants(tree, env)
+        node = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'Face_recognization')
+        exec(compile(ast.Module(body=[node], type_ignores=[]), str(source), 'exec'), env)
+        obj = object.__new__(env['Face_recognization'])
+        obj.builtin_ftrs = []
+        obj.load_builtin_data()
+        self.assertTrue(obj.builtin_ftrs)
+        self.assertTrue(all(isinstance(record, bytearray) for record in obj.builtin_ftrs))
+        self.assertEqual(len({len(record) for record in obj.builtin_ftrs}), 1)
+
     def test_classifier_screen_labels_follow_registration_order(self):
         cls = classifier_class(set())
         obj = object.__new__(cls)
