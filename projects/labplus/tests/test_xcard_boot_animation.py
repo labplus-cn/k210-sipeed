@@ -51,10 +51,10 @@ class BootAnimationTests(unittest.TestCase):
         self.lcd = SimpleNamespace(display=self.displayed.append)
         self.uart = SimpleNamespace(any=lambda: int(self.pending))
 
-    def test_six_frames_and_frame_interval(self):
+    def test_three_frames_and_frame_interval(self):
         self.assertTrue(self.module.play(self.lcd, self.uart))
-        self.assertEqual(self.displayed, ['/flash/xboot%d.jpg' % i for i in range(6)])
-        self.assertEqual(self.clock.now, 900)
+        self.assertEqual(self.displayed, ['/flash/xboot%d.jpg' % i for i in range(3)])
+        self.assertEqual(self.clock.now, 450)
 
     def test_missing_first_frame_uses_fallback(self):
         self.missing.add('/flash/xboot0.jpg')
@@ -67,16 +67,16 @@ class BootAnimationTests(unittest.TestCase):
             self.pending = True
         self.lcd.display = display
         self.assertTrue(self.module.play(self.lcd, self.uart))
-        self.assertEqual(self.displayed, ['/flash/xboot%d.jpg' % i for i in range(6)])
+        self.assertEqual(self.displayed, ['/flash/xboot%d.jpg' % i for i in range(3)])
         self.assertTrue(self.pending)
-        self.assertEqual(self.clock.now, 900)
+        self.assertEqual(self.clock.now, 450)
 
     def test_uart_pending_before_first_frame_does_not_interrupt(self):
         self.pending = True
         self.assertTrue(self.module.play(self.lcd, self.uart))
-        self.assertEqual(self.calls, ['/flash/xboot%d.jpg' % i for i in range(6)])
+        self.assertEqual(self.calls, ['/flash/xboot%d.jpg' % i for i in range(3)])
         self.assertTrue(self.pending)
-        self.assertEqual(self.clock.now, 900)
+        self.assertEqual(self.clock.now, 450)
 
     def test_uart_frames_remain_untouched_during_playback(self):
         buffer = bytearray(b'\xaa\xbb\x01\x01\xff\x00\x00\x00\x00\x00\x00\x00\x65')
@@ -84,7 +84,7 @@ class BootAnimationTests(unittest.TestCase):
         before = bytes(buffer)
         self.assertTrue(self.module.play(self.lcd, uart))
         self.assertEqual(bytes(buffer), before)
-        self.assertEqual(len(self.displayed), 6)
+        self.assertEqual(len(self.displayed), 3)
 
     def test_buffered_reset_and_handshake_after_full_playback(self):
         # Exercise the XCard camera's actual parser with commands arriving while
@@ -111,8 +111,8 @@ class BootAnimationTests(unittest.TestCase):
 
         self.clock.sleep_ms = reset_during_animation
         self.assertTrue(self.module.play(self.lcd, uart))
-        self.assertEqual(len(self.displayed), 6)
-        self.assertEqual(len(uart.rx), 9 * 14)
+        self.assertEqual(len(self.displayed), 3)
+        self.assertEqual(len(uart.rx), 4 * 14)
         with self.assertRaises(DeviceReset):
             camera.uart_handle()
         self.assertEqual(host.read()[2:5], bytes((1, 1, 0xFF)))
@@ -127,7 +127,7 @@ class BootAnimationTests(unittest.TestCase):
         self.clock.sleep_ms = lambda ms: setattr(self.clock, 'now', self.clock.now + ms)
         command(0x00)
         self.assertTrue(self.module.play(self.lcd, uart))
-        self.assertEqual(len(self.displayed), 6)
+        self.assertEqual(len(self.displayed), 3)
         camera.uart_handle()
         self.assertEqual(host.read()[2:5], bytes((1, 1, 0x00)))
         command(0x01)
@@ -198,6 +198,7 @@ class BootAnimationTests(unittest.TestCase):
         env.update(sys=sys, fm=SimpleNamespace(register=lambda *a, **kw: None,
                                       fpioa=SimpleNamespace(UART2_TX=1, UART2_RX=2)),
                    UART=UART, lcd=self.lcd, sensor=Sensor(), kpu=object(),
+                   image=SimpleNamespace(Image=lambda path, copy_to_fb: path),
                    LED=lambda *a: None, button=lambda *a: None,
                    BUILTIN_TARGET_MODEL_ADDR=0xC50000)
         env[constructor] = make_model
@@ -208,10 +209,12 @@ class BootAnimationTests(unittest.TestCase):
         with patch.dict(sys.modules, {'boot_animation': self.module}):
             camera_class.__init__(camera)
         self.assertEqual(camera.uart.read_buf_len, 4096)
-        self.assertEqual(events.count('frame'), 6)
+        self.assertEqual(events.count('frame'), 4)
+        self.assertEqual(self.displayed[-1], '/flash/xboot2.jpg')
         self.assertLess(events.index('uart.init'), events.index('frame'))
-        self.assertLess(max(i for i, event in enumerate(events) if event == 'frame'),
-                        events.index('sensor.reset'))
+        self.assertLess(events.index('frame'), events.index('sensor.reset'))
+        self.assertGreater(max(i for i, event in enumerate(events) if event == 'frame'),
+                           events.index('sensor.reset'))
         self.assertLess(events.index('sensor.run'), events.index('uart.listen'))
         self.assertIn(('module_cached', False), events)
         self.assertEqual(host.read()[2:5], bytes((1, 1, 0)))

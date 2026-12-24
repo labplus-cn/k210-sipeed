@@ -41,7 +41,7 @@ XCARD_TARGET_MODEL_ADDR = 0xC50000
 XCARD_TARGET_RESOURCE = PROJECT / "k210_model" / "0xc50000_qingjiao3.kmodel"
 XCARD_TARGET_INPUT_SHAPE = (192, 192, 3)
 XCARD_BOOT_FRAMES = PROJECT / "examples" / "xcard_boot_animation" / "frames"
-XCARD_BOOT_FRAME_NAMES = tuple(f"xboot{i}.jpg" for i in range(6))
+XCARD_BOOT_FRAME_NAMES = tuple(f"xboot{i}.jpg" for i in range(3))
 # KFlash adds a 5-byte boot header and a 32-byte SHA-256 digest.
 BOOT_OVERHEAD = 37
 
