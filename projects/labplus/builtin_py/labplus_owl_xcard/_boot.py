@@ -77,4 +77,24 @@ ckl.value(1)
 
 print('# 进入串口通信状态')
 
+# Show the static logo before importing the camera stack. If a later Python
+# import or camera initialization stalls, the device still has a visible boot
+# screen instead of relying on console output that may not be connected.
+try:
+    import lcd, image
+    lcd.init(freq=15000000, invert=1)
+    lcd.rotation(2)
+    try:
+        startup_logo = image.Image('/flash/gansu.jpg', copy_to_fb=True)
+        try:
+            lcd.display(startup_logo)
+        finally:
+            del startup_logo
+    except Exception as logo_error:
+        print('[boot logo] image unavailable:', logo_error)
+        lcd.clear(lcd.BLUE)
+        lcd.draw_string(48, 105, 'Labplus AI Camera', lcd.WHITE, lcd.BLUE)
+except Exception as lcd_error:
+    print('[boot logo] LCD initialization failed:', lcd_error)
+
 from labplus import *

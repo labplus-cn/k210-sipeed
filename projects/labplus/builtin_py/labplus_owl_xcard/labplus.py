@@ -123,6 +123,23 @@ class AICamera(object):
 
         gc.collect()
         self.change_camera()
+        # Camera sensor startup can disturb the LCD's previous contents.
+        # Restore one final boot image after the sensor reset so a successful
+        # boot always leaves a visible logo, even when UART console logs are
+        # unavailable to the user.
+        try:
+            boot_logo_path = '/flash/xboot5.jpg' if animated else '/flash/gansu.jpg'
+            boot_logo = image.Image(boot_logo_path, copy_to_fb=True)
+            try:
+                self.lcd.display(boot_logo)
+            finally:
+                del boot_logo
+        except Exception as e:
+            print('[boot logo] restore failed:', e)
+            self.lcd.clear(lcd.BLUE)
+            self.lcd.draw_string(lcd.width()//2-100, lcd.height()//2-4,
+                                 "labplus AI Camera XCard", lcd.WHITE, lcd.BLUE)
+        gc.collect()
 
         # button
         self.btn_A = button(13,False)
@@ -997,9 +1014,25 @@ class AICamera(object):
 try:
     aiCamera=AICamera()
 except Exception as e:
-    lcd.clear((0, 0, 255))
-    s=str(e)
+    s = str(e)
     print(s)
-    lcd.draw_string(0,200, s, lcd.WHITE, lcd.BLUE)
-    if(len(s)>20):
-        lcd.draw_string(0,220, s[21:-1], lcd.WHITE, lcd.BLUE)
+    try:
+        # Keep the logo visible on initialization errors; the USB/serial
+        # console may not be connected when this camera is powered alone.
+        lcd.init(freq=15000000, invert=1)
+        lcd.rotation(2)
+        try:
+            error_logo = image.Image('/flash/gansu.jpg', copy_to_fb=True)
+            try:
+                lcd.display(error_logo)
+            finally:
+                del error_logo
+            text_color, text_bg = lcd.BLACK, lcd.WHITE
+        except Exception:
+            lcd.clear(lcd.BLUE)
+            text_color, text_bg = lcd.WHITE, lcd.BLUE
+        lcd.draw_string(2, 200, s[:38], text_color, text_bg)
+        if len(s) > 38:
+            lcd.draw_string(2, 220, s[38:76], text_color, text_bg)
+    except Exception as display_error:
+        print('[boot error display]', display_error)
