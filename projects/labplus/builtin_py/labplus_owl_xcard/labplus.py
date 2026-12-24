@@ -464,12 +464,16 @@ class AICamera(object):
 
     @staticmethod
     def _reject_workspace_legacy_path(name):
+        # The native classifier uses C strings, which terminate at NUL.
+        if '\x00' in name:
+            raise ValueError('invalid classifier path')
         basename = name.replace('\\', '/').split('/')[-1]
         for workspace in ('offline', 'creative'):
             for feature in ('face', 'color'):
                 if basename == 'xcard_' + feature + '_' + workspace + '.txt':
                     raise ValueError('reserved workspace path')
-            if basename == 'xcard_slc_' + workspace + '.classifier':
+            slc_base = 'xcard_slc_' + workspace + '.classifier'
+            if basename == slc_base or basename.startswith(slc_base + '.'):
                 raise ValueError('reserved workspace path')
 
     def _stable_face_result(self, status, face_id, similarity, source=None):

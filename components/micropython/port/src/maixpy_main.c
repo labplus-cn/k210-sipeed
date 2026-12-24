@@ -233,6 +233,13 @@ MP_NOINLINE STATIC spiffs_user_mount_t *init_flash_spiffs()
                          spiffs_cache_buf,
                          sizeof(spiffs_cache_buf),
                          0);
+  /* A failed mount can indicate recoverable user data. Never format the
+     XCard filesystem automatically, including on an apparently blank device. */
+  if (res != SPIFFS_OK && strcmp(MICROPY_HW_BOARD_NAME, "labplus_owl_xcard") == 0)
+  {
+    printk("[MAIXPY]: XCard SPIFFS mount failed (%d); data preserved.\n", res);
+    return NULL;
+  }
   if (FORMAT_FS_FORCE || res != SPIFFS_OK || res == SPIFFS_ERR_NOT_A_FS)
   {
     SPIFFS_unmount(&vfs_spiffs->fs);
@@ -673,7 +680,11 @@ int maixpy_main()
   uarths_init();
   uarths_config(115200, 1);
   flash_init(&manuf_id, &device_id);
-  init_flash_spiffs();
+  if (init_flash_spiffs() == NULL)
+  {
+    printk("[MAIXPY]: Flash unavailable; startup halted.\n");
+    while (1) { msleep(1000); }
+  }
   load_config_from_spiffs(&config);
   sysctl_cpu_set_freq(config.freq_cpu);
   sysctl_pll_set_freq(SYSCTL_PLL1, config.freq_pll1);

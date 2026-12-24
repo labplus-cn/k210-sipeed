@@ -144,12 +144,14 @@ class ResultFreshnessAndConfigTests(unittest.TestCase):
                         / 'self_learning_classifier.py')
                 tree = ast.parse(path.read_text(encoding='utf-8'))
                 cls = next(node for node in tree.body if isinstance(node, ast.ClassDef))
-                env = {'gc': gc, 'Draw_CJK_String': lambda *a, **kw: None}
+                env = {'gc': gc, 'Draw_CJK_String': lambda *a, **kw: None,
+                       'PROMPT_TEXT_COLOR': (255, 204, 0)}
                 exec(compile(ast.Module(body=[cls], type_ignores=[]), str(path), 'exec'), env)
                 model = object.__new__(env['Self_learning_classifier'])
                 model.sensor = SimpleNamespace(snapshot=lambda: object())
                 model.lcd = SimpleNamespace(display=lambda image: None)
                 model.classifier = SimpleNamespace(predict=lambda image: (2, 4.3))
+                model.trained = True
                 model.threshold = 4.2
                 self.assertEqual(model.predict(), (None, None))
                 model.threshold = 4.3

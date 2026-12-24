@@ -24,7 +24,8 @@ def load_model(board, filename, name):
     for node in tree.body:
         if (isinstance(node, ast.Assign) and len(node.targets) == 1
                 and isinstance(node.targets[0], ast.Name)
-                and node.targets[0].id.startswith('FACE_RESULT_')):
+                and node.targets[0].id.startswith(('FACE_RESULT_', 'FACE_DETECTION_MODEL_',
+                                                    'FACE_LANDMARK_MODEL_', 'FACE_FEATURE_MODEL_'))):
             env[node.targets[0].id] = ast.literal_eval(node.value)
     exec(compile(ast.Module(body=[cls], type_ignores=[]), str(path), 'exec'), env)
     return object.__new__(env[name])
@@ -67,6 +68,7 @@ class RuntimeErrorTests(unittest.TestCase):
                     model.clock = SimpleNamespace(tick=lambda: None)
                     model.kpu = SimpleNamespace(**{attribute: failing})
                     model.classifier = SimpleNamespace(predict=failing)
+                    model.trained = True
                     method = model.predict if name == 'Self_learning_classifier' else model.recognize
                     with self.assertRaisesRegex(RuntimeError, 'inference failed'):
                         method()

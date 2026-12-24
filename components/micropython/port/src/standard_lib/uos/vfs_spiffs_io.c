@@ -70,12 +70,11 @@ s32_t spiffs_read_method(spiffs* fs,uint32_t addr, uint32_t size, uint8_t *buf)
 {
 	spiffs_user_mount_t *vfs = fs->user_data;
     if (vfs == NULL) {
-        return -1;
+        return SPIFFS_ERR_INTERNAL;
     }
     if (vfs->flags == SYS_SPIFFS) {
 		w25qxx_status_t res = sys_spiffs_read(addr,size,buf);
-		if(res == W25QXX_OK)
-			 return SPIFFS_OK;
+		return res == W25QXX_OK ? SPIFFS_OK : SPIFFS_ERR_INTERNAL;
     } else {
 		mp_obj_array_t data = {{&mp_type_bytearray}, BYTEARRAY_TYPECODE, 0, size, buf};
 		vfs->read_obj[2] = MP_OBJ_FROM_PTR(&data);//read buf
@@ -85,7 +84,7 @@ s32_t spiffs_read_method(spiffs* fs,uint32_t addr, uint32_t size, uint8_t *buf)
 		return SPIFFS_OK;
         // TODO handle error return
     }
-   return SPIFFS_OK;
+   return SPIFFS_ERR_INTERNAL;
 }
 
 
@@ -93,12 +92,11 @@ s32_t spiffs_write_method(spiffs* fs,uint32_t addr, uint32_t size, uint8_t *buf)
 {
 	spiffs_user_mount_t *vfs = fs->user_data;
     if (vfs == NULL) {
-        return -1;
+        return SPIFFS_ERR_INTERNAL;
     }
     if (vfs->flags == SYS_SPIFFS) {
 		w25qxx_status_t res = sys_spiffs_write(addr,size,buf);
-		if(res == W25QXX_OK)
-			 return SPIFFS_OK;
+		return res == W25QXX_OK ? SPIFFS_OK : SPIFFS_ERR_INTERNAL;
     } else {	
 		mp_obj_t data = mp_obj_new_bytearray(size, buf);
 		vfs->write_obj[2] = MP_OBJ_FROM_PTR(data);//read buf
@@ -108,7 +106,7 @@ s32_t spiffs_write_method(spiffs* fs,uint32_t addr, uint32_t size, uint8_t *buf)
 		return SPIFFS_OK;
         // TODO handle error return
     }
-	return SPIFFS_OK;
+	return SPIFFS_ERR_INTERNAL;
 }
 
 
@@ -116,12 +114,11 @@ s32_t spiffs_erase_method(spiffs* fs,uint32_t addr, uint32_t size)
 {
 	spiffs_user_mount_t *vfs = fs->user_data;
     if (vfs == NULL) {
-        return -1;
+        return SPIFFS_ERR_INTERNAL;
     }
     if (vfs->flags == SYS_SPIFFS) {
 		w25qxx_status_t res = sys_spiffs_erase(addr,size);
-		if(res == W25QXX_OK)
-			 return SPIFFS_OK;
+		return res == W25QXX_OK ? SPIFFS_OK : SPIFFS_ERR_INTERNAL;
     } else {	
    		vfs->erase_obj[2] = MP_OBJ_NEW_SMALL_INT(size);
         vfs->erase_obj[3] = MP_OBJ_NEW_SMALL_INT(addr);
@@ -129,7 +126,7 @@ s32_t spiffs_erase_method(spiffs* fs,uint32_t addr, uint32_t size)
 		// TODO handle error return
 		return SPIFFS_OK;
     } 
-	return SPIFFS_OK;
+	return SPIFFS_ERR_INTERNAL;
 }
 
 

@@ -3,9 +3,12 @@ from fpioa_manager import fm
 import time
 import gc
 import os
+import ubinascii
 from display import Draw_CJK_String, PROMPT_TEXT_COLOR
 
 class Self_learning_classifier(object):
+  WORKSPACE_SLOTS = 16
+
   def __init__(self, kpu=None, lcd=None, sensor=None, class_num=2, sample_num=5, threshold=6, storage_path=None):
     try:
         self.model = None
@@ -46,7 +49,7 @@ class Self_learning_classifier(object):
         self.sample_img_num = 0
 
         # A selected workspace resumes its own saved classifier, when present.
-        if self.storage_path is not None and self._classifier_exists(self.storage_path):
+        if self.storage_path is not None and self._workspace_has_data(self.storage_path):
             self.load_classifier(self.storage_path)
         self.kpu.memtest()
     except Exception:
@@ -66,6 +69,12 @@ class Self_learning_classifier(object):
   def start_new_training(self):
     if self.flag_add_class or self.flag_add_sample or self.flag_train:
         raise RuntimeError('classifier training already in progress')
+    if self.storage_path is not None:
+        occupied = [self._classifier_exists(self.storage_path + '.' + str(slot)) or
+                    self._classifier_exists(self.storage_path + '.' + str(slot) + '.meta')
+                    for slot in range(self.WORKSPACE_SLOTS)]
+        if all(occupied):
+            self._workspace_save_slot(self.storage_path)
     self.trained = False
     if self.storage_path is not None:
         # A loaded classifier contains the previous samples. Start a fresh
@@ -86,7 +95,7 @@ class Self_learning_classifier(object):
         time.sleep_ms(30)
         if self.key.value() == 0:
           index = self.classifier.add_class_img(self.img)
-          self._show_message('类别已添加 ID:{0}'.format(index))
+          self._show_message('已添加结果{0}'.format(index + 1))
           time.sleep_ms(3000)
           if index >= self.class_num-1:
             # print("Add class self.img successed.")
@@ -137,7 +146,7 @@ class Self_learning_classifier(object):
     if res_index >= 0 and min_dist <= self.threshold :
         
       if(min_dist <= self.threshold):
-        self._show_message('识别到 ID:{0}'.format(res_index))
+        self._show_message('结果{0}'.format(res_index + 1))
         print('识别到id:{0}'.format(res_index))
         return res_index,min_dist
     else:
@@ -145,7 +154,12 @@ class Self_learning_classifier(object):
         return None,None
 
   def save_classifier(self, name="classes.classifier"):
-    self.classifier.save(name)
+    if self.storage_path is not None:
+      if name != self.storage_path:
+        raise ValueError('classifier workspace path mismatch')
+      self._save_workspace_classifier(name)
+    else:
+      self.classifier.save(name)
     self.img = self.sensor.snapshot()
     self._show_message('保存模型成功')
     time.sleep_ms(1500)
@@ -153,14 +167,173 @@ class Self_learning_classifier(object):
   def _classifier_exists(self, name):
     if not name.startswith('/flash/'):
       return False
-    return name[7:] in os.listdir('/flash')
+    try:
+      os.stat(name)
+      return True
+    except OSError as error:
+      if error.args and error.args[0] == 2:
+        return False
+      raise
+
+  def _workspace_has_data(self, name):
+    if self._classifier_exists(name):
+      return True
+    return any(self._classifier_exists(name + '.' + str(slot) + suffix)
+               for slot in range(self.WORKSPACE_SLOTS) for suffix in ('', '.meta'))
+
+  def _file_checksum(self, path):
+    size = 0
+    crc = 0
+    with open(path, 'rb') as source:
+      while True:
+        chunk = source.read(512)
+        if not chunk:
+          break
+        size += len(chunk)
+        crc = ubinascii.crc32(chunk, crc)
+    return size, crc & 0xffffffff
+
+  def _workspace_records(self, name):
+    records = []
+    for slot in range(self.WORKSPACE_SLOTS):
+      data = name + '.' + str(slot)
+      meta = data + '.meta'
+      if not self._classifier_exists(meta) or not self._classifier_exists(data):
+        continue
+      with open(meta, 'rb') as source:
+        line = source.read(96)
+      try:
+        parts = line.split()
+        if len(parts) == 5 and parts[0] == b'2':
+          header = b' '.join(parts[:4])
+          if (ubinascii.crc32(header) & 0xffffffff) != int(parts[4]):
+            continue
+        elif len(parts) != 4 or parts[0] != b'1':
+          continue
+        generation, size, crc = (int(part) for part in parts[1:4])
+        if generation < 1 or size < 1 or not 0 <= crc <= 0xffffffff:
+          continue
+      except (ValueError, OverflowError):
+        continue
+      if self._file_checksum(data) == (size, crc):
+        records.append((generation, slot, data))
+    records.sort(reverse=True)
+    return records
+
+  def _workspace_save_slot(self, name):
+    records = self._workspace_records(name)
+    active = None
+    operational_error = None
+    unloadable = []
+    # A checksum-valid file can still be rejected by the native loader. Keep
+    # the newest loadable generation, rather than overwriting a fallback.
+    for record in records:
+      try:
+        candidate, class_num, sample_num = self.kpu.classifier.load(self.model, record[2])
+        try:
+          if not 2 <= class_num <= 255 or sample_num < 1:
+            raise ValueError('invalid saved classifier parameters')
+        finally:
+          del candidate
+          gc.collect()
+        if active is None:
+          active = record
+      except Exception as error:
+        unloadable.append(record[1])
+        if not isinstance(error, ValueError):
+          operational_error = error
+    if records and active is None:
+      if operational_error is not None:
+        raise operational_error
+    slot = None
+    # Reuse the oldest verified, loadable generation other than the active one.
+    for record in reversed(records):
+      if active is not None and record[1] != active[1] and record[1] not in unloadable:
+        slot = record[1]
+        break
+    if slot is None:
+      # Incomplete or otherwise unverified files are retained for recovery.
+      for index in range(self.WORKSPACE_SLOTS):
+        path = name + '.' + str(index)
+        if not self._classifier_exists(path) and not self._classifier_exists(path + '.meta'):
+          slot = index
+          break
+    if slot is None:
+      raise OSError('unverified classifier data preserved; no safe save slot')
+    generation = records[0][0] + 1 if records else 1
+    return slot, generation
+
+  def _save_workspace_classifier(self, name):
+    slot, generation = self._workspace_save_slot(name)
+    data = name + '.' + str(slot)
+    meta = data + '.meta'
+    if self._classifier_exists(meta):
+      os.remove(meta)
+    self.classifier.save(data)
+    size, crc = self._file_checksum(data)
+    if size <= 0:
+      raise OSError('empty classifier file')
+    # Verify the native loader accepts the file before publishing its metadata.
+    candidate, class_num, sample_num = self.kpu.classifier.load(self.model, data)
+    try:
+      if class_num != self.class_num or sample_num != self.sample_num:
+        raise ValueError('saved classifier parameters do not match')
+    finally:
+      del candidate
+      gc.collect()
+    header = '2 {} {} {}'.format(generation, size, crc)
+    header_crc = ubinascii.crc32(header.encode('ascii')) & 0xffffffff
+    with open(meta, 'w') as target:
+      target.write('{} {}\n'.format(header, header_crc))
+      target.flush()
+    if (generation, slot, data) not in self._workspace_records(name):
+      raise OSError('classifier commit verification failed')
 
   def load_classifier(self, name="classes.classifier"):
-    if self._classifier_exists(name):
+    if self.storage_path is not None:
+      if name != self.storage_path:
+        raise ValueError('classifier workspace path mismatch')
+      records = self._workspace_records(name)
+      candidates = [record[2] for record in records]
+      if self._classifier_exists(name):
+        candidates.append(name)
+      if not candidates and self._workspace_has_data(name):
+        # A first interrupted save and damaged old metadata are indistinguishable.
+        # Enter untrained, keep every file, and only save into an empty slot.
+        self.trained = False
+        self.img = self.sensor.snapshot()
+        self._show_message('数据待恢复 请重新录入')
+        return False
+    else:
+      candidates = [name] if self._classifier_exists(name) else []
+    if candidates:
       self.trained = False
       self.classifier = None
       gc.collect()
-      self.classifier, self.class_num, self.sample_num = self.kpu.classifier.load(self.model, name)
+      last_error = None
+      operational_error = None
+      for path in candidates:
+        try:
+          candidate, class_num, sample_num = self.kpu.classifier.load(self.model, path)
+          if self.storage_path is not None and (not 2 <= class_num <= 255 or sample_num < 1):
+            del candidate
+            gc.collect()
+            raise ValueError('invalid saved classifier parameters')
+          self.classifier, self.class_num, self.sample_num = candidate, class_num, sample_num
+          break
+        except Exception as error:
+          last_error = error
+          if not isinstance(error, ValueError):
+            operational_error = error
+      else:
+        if self.storage_path is None or operational_error is not None:
+          raise operational_error if operational_error is not None else last_error
+        self.class_num = self.requested_class_num
+        self.sample_num = self.requested_sample_num
+        self.classifier = self.kpu.classifier(self.model, self.class_num, self.sample_num)
+        self.img = self.sensor.snapshot()
+        self._show_message('数据待恢复 请重新录入')
+        return False
       if self.storage_path is not None:
         if not 2 <= self.class_num <= 255:
           raise ValueError('invalid saved workspace classifier class count')

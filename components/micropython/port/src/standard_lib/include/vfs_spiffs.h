@@ -98,6 +98,7 @@ extern u8_t spiffs_fds[CONFIG_SPIFFS_LOGICAL_BLOCK_SIZE/CONFIG_SPIFFS_LOGICAL_PA
 extern u8_t spiffs_cache_buf[(CONFIG_SPIFFS_LOGICAL_PAGE_SIZE+CONFIG_SPIFFS_LOGICAL_BLOCK_SIZE/CONFIG_SPIFFS_LOGICAL_PAGE_SIZE)*4];
 
 extern const byte SPIFFS_errno_table[43];
+int spiffs_error_to_mperrno(s32_t result);
 extern const mp_obj_type_t mp_spiffs_vfs_type;
 extern const mp_obj_type_t mp_type_vfs_spiffs_fileio;
 extern const mp_obj_type_t mp_type_vfs_spiffs_textio;

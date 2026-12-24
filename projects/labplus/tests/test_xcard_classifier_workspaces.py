@@ -14,6 +14,14 @@ PROJECT = Path(__file__).resolve().parents[1]
 SOURCE = PROJECT / 'builtin_py' / 'labplus_owl_xcard' / 'self_learning_classifier.py'
 
 
+def fake_stat(files):
+    def stat(path):
+        if path not in files and path[7:] not in files:
+            raise OSError(2, 'not found')
+        return ()
+    return stat
+
+
 def load_constants(tree, env):
     for node in tree.body:
         if isinstance(node, ast.Assign) and all(isinstance(t, ast.Name) for t in node.targets):
@@ -23,7 +31,7 @@ def load_constants(tree, env):
 def classifier_class(files):
     tree = ast.parse(SOURCE.read_text(encoding='utf-8'))
     cls = next(node for node in tree.body if isinstance(node, ast.ClassDef))
-    env = {'gc': gc, 'os': SimpleNamespace(listdir=lambda path: list(files)),
+    env = {'gc': gc, 'os': SimpleNamespace(stat=fake_stat(files)),
            'time': SimpleNamespace(sleep_ms=lambda ms: None),
            'Draw_CJK_String': lambda *a, **kw: None,
            'PROMPT_TEXT_COLOR': (255, 255, 0)}
@@ -32,6 +40,28 @@ def classifier_class(files):
 
 
 class WorkspaceTests(unittest.TestCase):
+    def test_classifier_screen_labels_follow_registration_order(self):
+        cls = classifier_class(set())
+        obj = object.__new__(cls)
+        messages = []
+        obj.sensor = SimpleNamespace(snapshot=lambda: object())
+        obj.key = SimpleNamespace(value=lambda: 0)
+        obj.lcd = SimpleNamespace(display=lambda image: None)
+        obj._show_message = messages.append
+        obj.class_num, obj.threshold, obj.trained = 3, 6, True
+        obj.model, obj.kpu = None, None
+        obj.classifier = SimpleNamespace(add_class_img=lambda image: 0,
+                                         predict=lambda image: (0, 2))
+        obj.add_class_img()
+        self.assertEqual(messages.pop(), '已添加结果1')
+        for index in (0, 1, 2, 254):
+            obj.classifier.predict = lambda image, value=index: (value, 2)
+            self.assertEqual(obj.predict(), (index, 2))
+            self.assertEqual(messages.pop(), '结果{}'.format(index + 1))
+        obj.classifier.predict = lambda image: (-1, 8)
+        self.assertEqual(obj.predict(), (None, None))
+        self.assertEqual(messages.pop(), '未识别到')
+
     def test_face_builtin_and_user_files_remain_separate(self):
         source = PROJECT / 'builtin_py' / 'labplus_owl_xcard' / 'face_recognization.py'
         tree = ast.parse(source.read_text(encoding='utf-8'))
@@ -162,7 +192,7 @@ class WorkspaceTests(unittest.TestCase):
         files = {}
         cls = classifier_class(set())
         cls._classifier_exists.__globals__['os'] = SimpleNamespace(
-            listdir=lambda _: [name.rsplit('/', 1)[-1] for name in files])
+            stat=fake_stat(files))
         class Native:
             def __init__(self, value=None): self.value = value
             def train(self): pass
@@ -179,6 +209,7 @@ class WorkspaceTests(unittest.TestCase):
             obj.sample_num = obj.requested_sample_num = kwargs['sample_num']
             obj.flag_add_class = obj.flag_add_sample = obj.flag_train = 0
             obj.classifier = Native()
+            obj._save_workspace_classifier = lambda name: obj.classifier.save(name)
             obj.sensor = SimpleNamespace(snapshot=lambda: object())
             obj.lcd = SimpleNamespace(display=lambda _: None)
             if obj._classifier_exists(obj.storage_path):
@@ -522,7 +553,7 @@ class WorkspaceTests(unittest.TestCase):
                  '/flash/xcard_slc_creative.classifier': (4, 'other')}
         cls = classifier_class(set())
         cls._classifier_exists.__globals__['os'] = SimpleNamespace(
-            listdir=lambda _: [key.rsplit('/', 1)[-1] for key in files])
+            stat=fake_stat(files))
         class Native:
             def __init__(self, count, value): self.count, self.value = count, value
             def train(self): pass
@@ -542,6 +573,7 @@ class WorkspaceTests(unittest.TestCase):
         obj.kpu = SimpleNamespace(classifier=Factory(), deinit=lambda _: None)
         messages = []
         obj._show_message = messages.append
+        obj._save_workspace_classifier = lambda name: obj.classifier.save(name)
         self.assertFalse(obj.load_classifier(obj.storage_path))
         self.assertFalse(obj.trained)
         self.assertEqual(obj.classifier.count, 3)
@@ -565,7 +597,7 @@ class WorkspaceTests(unittest.TestCase):
                  paths['creative']: (2, 'creative-old')}
         cls = classifier_class(set())
         cls._classifier_exists.__globals__['os'] = SimpleNamespace(
-            listdir=lambda _: [key.rsplit('/', 1)[-1] for key in files])
+            stat=fake_stat(files))
 
         class Native:
             def __init__(self, count, value):
@@ -591,6 +623,7 @@ class WorkspaceTests(unittest.TestCase):
             obj.sensor = SimpleNamespace(snapshot=lambda: object())
             obj.lcd = SimpleNamespace(display=lambda _: None)
             obj.kpu = SimpleNamespace(classifier=Factory(), deinit=lambda _: None)
+            obj._save_workspace_classifier = lambda path: obj.classifier.save(path)
             obj.load_classifier(obj.storage_path)
             return obj
 
@@ -672,6 +705,7 @@ class WorkspaceTests(unittest.TestCase):
         obj.sensor = SimpleNamespace(snapshot=lambda: object())
         obj.lcd = SimpleNamespace(display=lambda img: None)
         obj.kpu = SimpleNamespace(deinit=lambda model: events.append(('deinit', model)))
+        obj._save_workspace_classifier = lambda name: obj.classifier.save(name)
         obj.train()
         self.assertEqual(events[:2], ['train', ('save', obj.storage_path)])
         self.assertEqual(obj.flag_train, 0)
@@ -694,7 +728,15 @@ class WorkspaceTests(unittest.TestCase):
         camera.slc = SimpleNamespace(storage_path=None)
         for action in (4, 5):
             for name in ('xcard_face_offline.txt', '/flash/./xcard_color_creative.txt',
-                         '/flash/../flash/xcard_slc_creative.classifier'):
+                         '/flash/../flash/xcard_slc_creative.classifier',
+                         '/flash/xcard_slc_offline.classifier.0',
+                         '/flash/xcard_slc_offline.classifier.1.meta',
+                         '/flash/./xcard_slc_creative.classifier.1',
+                         'xcard_slc_creative.classifier.0.meta',
+                         '/flash/xcard_slc_offline.classifier.15.meta',
+                         '/flash/xcard_slc_creative.classifier.2',
+                         '/flash/xcard_slc_creative.classifier\x00suffix',
+                         '/flash/xcard_slc_offline.classifier\x00suffix'):
                 content = name.encode('utf-8')
                 command = [0xaa, 0xbb, 2, 6, action, 0, 0, 0, len(content)] + list(content) + [0]
                 with self.subTest(action=action, path=name):
@@ -750,6 +792,7 @@ class WorkspaceTests(unittest.TestCase):
         def fail_save(path):
             raise OSError('flash full')
         obj.classifier = SimpleNamespace(train=lambda: None, save=fail_save)
+        obj._save_workspace_classifier = lambda name: obj.classifier.save(name)
         obj.storage_path = '/flash/xcard_slc_offline.classifier'
         obj.flag_train = 1
         with self.assertRaisesRegex(OSError, 'flash full'):

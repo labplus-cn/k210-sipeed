@@ -95,6 +95,14 @@ const byte SPIFFS_errno_table[43] = {
 	[ERR_SEEK_BOUNDS] = MP_ESPIPE,//TODO,
 };
 
+int spiffs_error_to_mperrno(s32_t result) {
+    /* SPIFFS internal and device errors can lie outside the lookup table. */
+    if (result <= -10000 && result >= -10040) {
+        return SPIFFS_errno_table[-result - 10000 + 1];
+    }
+    return MP_EIO;
+}
+
 
 STATIC void file_obj_print(const mp_print_t *print, mp_obj_t self_in, mp_print_kind_t kind) {
     (void)kind;
@@ -248,7 +256,7 @@ STATIC mp_obj_t file_open(spiffs_user_mount_t *vfs, const mp_obj_type_t *type, m
     if(fp.fd <= 0)
     {
         m_del_obj(pyb_file_obj_t, o);
-        mp_raise_OSError(ENOENT);
+        mp_raise_OSError(spiffs_error_to_mperrno(fp.fd));
     }
     o->fp = fp;
     return MP_OBJ_FROM_PTR(o);
