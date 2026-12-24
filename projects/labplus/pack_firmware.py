@@ -42,6 +42,7 @@ XCARD_TARGET_RESOURCE = PROJECT / "k210_model" / "0xc50000_qingjiao3.kmodel"
 XCARD_TARGET_INPUT_SHAPE = (192, 192, 3)
 XCARD_BOOT_FRAMES = PROJECT / "examples" / "xcard_boot_animation" / "frames"
 XCARD_BOOT_FRAME_NAMES = tuple(f"xboot{i}.jpg" for i in range(3))
+XCARD_UNUSED_FILES = ("white320.jpg", *(f"dog/dog{i}.jpg" for i in range(1, 5)))
 # KFlash adds a 5-byte boot header and a 32-byte SHA-256 digest.
 BOOT_OVERHEAD = 37
 
@@ -132,9 +133,29 @@ def stage_xcard_default_filesystem(source, destination):
         if (source / name).exists():
             raise ValueError(f"SPIFFS source conflicts with XCard boot frame: {name}")
     shutil.copytree(source, destination)
+    for name in XCARD_UNUSED_FILES:
+        path = destination / name
+        if path.is_file():
+            path.unlink()
     for name in XCARD_BOOT_FRAME_NAMES:
         shutil.copy2(XCARD_BOOT_FRAMES / name, destination / name)
     return destination
+
+
+def pack_xcard_filesystem(source, output, executable=None, use_default=True):
+    """Create an XCard SPIFFS image independently of firmware and models."""
+    source, output = source.resolve(), output.resolve()
+    if output.suffix.lower() != '.img':
+        raise ValueError('Filesystem output must end in .img')
+    if source == output or source in output.parents:
+        raise ValueError('Filesystem output must be outside the source directory')
+    config_path, config = read_spiffs_config('owl_xcard')
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(prefix='.xcard-fs-', dir=str(output.parent)) as directory:
+        image_source = (stage_xcard_default_filesystem(source, Path(directory) / 'fs')
+                        if use_default else source)
+        generate_spiffs(image_source, output, config_path, config, executable)
+    print(f'SPIFFS: {output} (Flash address {config["START_ADDR"]})')
 
 
 def validate_partitions(partitions, flash_end=FLASH_END):
@@ -402,9 +423,21 @@ def main():
                         help="Regenerate the SPIFFS image from this source directory")
     source.add_argument("--spiffs", type=Path, help="Use a prebuilt SPIFFS image")
     parser.add_argument("--mkspiffs", type=Path, help="Use an existing mkspiffs executable")
+    parser.add_argument("--filesystem-only", action="store_true",
+                        help="Build only the owl_xcard SPIFFS image")
     parser.add_argument("-o", "--output", type=Path)
     args = parser.parse_args()
     board_build = PROJECT / "build" / args.board
+    if args.filesystem_only:
+        if args.board != 'owl_xcard' or args.spiffs or args.build or args.firmware or args.models:
+            parser.error('--filesystem-only requires owl_xcard and cannot use --spiffs, --build, --firmware or --models')
+        try:
+            pack_xcard_filesystem(args.fs_dir or (PROJECT / 'spiffs' / 'fs'),
+                                  args.output or (board_build / 'maixpy_spiffs.img'),
+                                  args.mkspiffs, use_default=args.fs_dir is None)
+        except (OSError, ValueError, subprocess.CalledProcessError) as error:
+            parser.exit(1, f'error: {error}\n')
+        return
     if args.firmware is None:
         args.firmware = board_build / "labplus.bin"
     args.strip_xcard_songti = args.board == "owl_xcard" and args.models is None

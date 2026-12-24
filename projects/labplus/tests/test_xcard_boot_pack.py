@@ -19,9 +19,16 @@ class BootFilesystemPackagingTests(unittest.TestCase):
             source = root / 'source'
             source.mkdir()
             (source / 'gansu.jpg').write_bytes(b'existing')
+            for name in pack.XCARD_UNUSED_FILES:
+                path = source / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b'other boards')
             dest = root / 'staged'
             pack.stage_xcard_default_filesystem(source, dest)
             self.assertEqual((dest / 'gansu.jpg').read_bytes(), b'existing')
+            for name in pack.XCARD_UNUSED_FILES:
+                self.assertFalse((dest / name).exists())
+                self.assertEqual((source / name).read_bytes(), b'other boards')
             for name in pack.XCARD_BOOT_FRAME_NAMES:
                 self.assertEqual((dest / name).read_bytes(), (pack.XCARD_BOOT_FRAMES / name).read_bytes())
                 self.assertFalse((source / name).exists())
