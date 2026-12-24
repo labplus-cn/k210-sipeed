@@ -5,7 +5,7 @@ import os
 import time
 
 FRAME_COUNT = 3
-FRAME_PERIOD_MS = 150
+FRAME_PERIOD_MS = 250
 FRAME_PATH = '/flash/xboot%d.jpg'
 
 

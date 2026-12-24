@@ -54,7 +54,7 @@ class BootAnimationTests(unittest.TestCase):
     def test_three_frames_and_frame_interval(self):
         self.assertTrue(self.module.play(self.lcd, self.uart))
         self.assertEqual(self.displayed, ['/flash/xboot%d.jpg' % i for i in range(3)])
-        self.assertEqual(self.clock.now, 450)
+        self.assertEqual(self.clock.now, 750)
 
     def test_missing_first_frame_uses_fallback(self):
         self.missing.add('/flash/xboot0.jpg')
@@ -69,14 +69,14 @@ class BootAnimationTests(unittest.TestCase):
         self.assertTrue(self.module.play(self.lcd, self.uart))
         self.assertEqual(self.displayed, ['/flash/xboot%d.jpg' % i for i in range(3)])
         self.assertTrue(self.pending)
-        self.assertEqual(self.clock.now, 450)
+        self.assertEqual(self.clock.now, 750)
 
     def test_uart_pending_before_first_frame_does_not_interrupt(self):
         self.pending = True
         self.assertTrue(self.module.play(self.lcd, self.uart))
         self.assertEqual(self.calls, ['/flash/xboot%d.jpg' % i for i in range(3)])
         self.assertTrue(self.pending)
-        self.assertEqual(self.clock.now, 450)
+        self.assertEqual(self.clock.now, 750)
 
     def test_uart_frames_remain_untouched_during_playback(self):
         buffer = bytearray(b'\xaa\xbb\x01\x01\xff\x00\x00\x00\x00\x00\x00\x00\x65')
@@ -112,7 +112,7 @@ class BootAnimationTests(unittest.TestCase):
         self.clock.sleep_ms = reset_during_animation
         self.assertTrue(self.module.play(self.lcd, uart))
         self.assertEqual(len(self.displayed), 3)
-        self.assertEqual(len(uart.rx), 4 * 14)
+        self.assertEqual(len(uart.rx), 7 * 14)
         with self.assertRaises(DeviceReset):
             camera.uart_handle()
         self.assertEqual(host.read()[2:5], bytes((1, 1, 0xFF)))
