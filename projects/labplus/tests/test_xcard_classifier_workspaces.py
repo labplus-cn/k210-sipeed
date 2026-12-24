@@ -744,6 +744,7 @@ class WorkspaceTests(unittest.TestCase):
         camera.slc = SimpleNamespace(storage_path=None)
         for action in (4, 5):
             for name in ('xcard_face_offline.txt', '/flash/./xcard_color_creative.txt',
+                         '/flash/xcard_face_builtin.txt', 'xcard_face_builtin.txt',
                          '/flash/../flash/xcard_slc_creative.classifier',
                          '/flash/xcard_slc_offline.classifier.0',
                          '/flash/xcard_slc_offline.classifier.1.meta',

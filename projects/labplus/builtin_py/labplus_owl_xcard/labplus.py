@@ -318,6 +318,15 @@ class AICamera(object):
         self._uart_partial_started_ms = partial_started
 
     def _process_uart_frame(self, cmd):
+        if cmd[2] == 0x01 and cmd[3] == 0x01 and cmd[4] == 0xF7:
+            token = [cmd[5], cmd[6], cmd[7]]
+            try:
+                mac = self._mac_read_for_query()
+                status = 1
+            except Exception as error:
+                status, mac = 0, str(error) or 'MAC read failed'
+            self.AI_Uart_CMD_String(0x01, 0xF7, token + [status], str_buf=mac)
+            return
         if cmd[2] == 0x01 and cmd[3] == 0x01 and cmd[4] == 0xF8:
             # An independent read: preserve the active model and echo the token.
             token = [cmd[5], cmd[6], cmd[7]]
@@ -468,6 +477,8 @@ class AICamera(object):
         if '\x00' in name:
             raise ValueError('invalid classifier path')
         basename = name.replace('\\', '/').split('/')[-1]
+        if basename == 'xcard_face_builtin.txt':
+            raise ValueError('reserved built-in face database path')
         for workspace in ('offline', 'creative'):
             for feature in ('face', 'color'):
                 if basename == 'xcard_' + feature + '_' + workspace + '.txt':
@@ -1012,6 +1023,20 @@ class AICamera(object):
             if error.args and error.args[0] == 2:  # ENOENT: no SN stored yet.
                 return ''
             raise
+
+    def _mac_read_for_query(self):
+        """Derive a stable locally administered unicast address from the chip UID."""
+        import machine
+        import uhashlib
+        uid = machine.unique_id()
+        if (not isinstance(uid, (bytes, bytearray)) or len(uid) != 32
+                or all(value == 0 for value in uid)
+                or all(value == 255 for value in uid)):
+            raise ValueError('invalid chip UID')
+        digest = uhashlib.sha256(b'xcard-k210-mac-v1\x00' + bytes(uid)).digest()
+        address = bytearray(digest[:6])
+        address[0] = (address[0] & 0xFC) | 0x02
+        return ':'.join('%02X' % value for value in address)
     
        
     
