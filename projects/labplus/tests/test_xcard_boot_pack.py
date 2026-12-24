@@ -18,6 +18,8 @@ class BootFilesystemPackagingTests(unittest.TestCase):
             path = Path(tmp) / 'faces.txt'
             path.write_text("bytearray(b'abc')\nbytearray(b'def')\n", encoding='utf-8')
             self.assertEqual(pack.validate_xcard_face_database(path), (2, 3))
+            path.write_text("\ufeff  bytearray(b'abc')  \n\n b'def'\n", encoding='utf-8')
+            self.assertEqual(pack.read_xcard_face_database(path), [b'abc', b'def'])
             for invalid in ("bytearray(b'abc')\nbytearray(b'd')\n", "print('x')\n", ''):
                 path.write_text(invalid, encoding='utf-8')
                 with self.assertRaises(ValueError):
@@ -42,8 +44,8 @@ class BootFilesystemPackagingTests(unittest.TestCase):
             for name in pack.XCARD_BOOT_FRAME_NAMES:
                 self.assertEqual((dest / name).read_bytes(), (pack.XCARD_BOOT_FRAMES / name).read_bytes())
                 self.assertFalse((source / name).exists())
-            self.assertEqual((dest / pack.XCARD_FACE_DATABASE.name).read_bytes(),
-                             pack.XCARD_FACE_DATABASE.read_bytes())
+            self.assertEqual(pack.read_xcard_face_database(dest / pack.XCARD_FACE_DATABASE.name),
+                             pack.read_xcard_face_database(pack.XCARD_FACE_DATABASE))
             self.assertFalse((source / pack.XCARD_FACE_DATABASE.name).exists())
 
     def test_missing_or_conflicting_frame_is_rejected(self):

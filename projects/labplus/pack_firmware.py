@@ -127,29 +127,44 @@ def generate_spiffs(source, image, config_path, config, executable=None):
         os.replace(staged, image)
 
 
-def validate_xcard_face_database(path):
-    """Check the on-device bytearray literal format without executing it."""
+def read_xcard_face_database(path):
+    """Read feature literals without executing the supplied file."""
     if not path.is_file():
         raise ValueError(f"XCard built-in face database missing: {path}")
-    lines = path.read_text(encoding="utf-8").splitlines()
-    if not 1 <= len(lines) <= 256:
-        raise ValueError("XCard built-in face database must contain 1 to 256 records")
-    dimension = None
-    for line in lines:
+    try:
+        lines = path.read_text(encoding="utf-8-sig").splitlines()
+    except UnicodeError as error:
+        raise ValueError("XCard built-in face database must be UTF-8") from error
+    records = []
+    for number, line in enumerate(lines, 1):
+        line = line.strip()
+        if not line:
+            continue
         try:
             node = ast.parse(line, mode="eval").body
         except SyntaxError as error:
-            raise ValueError("Invalid XCard built-in face record") from error
-        if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
-                and node.func.id == "bytearray" and len(node.args) == 1
-                and not node.keywords and isinstance(node.args[0], ast.Constant)
-                and isinstance(node.args[0].value, bytes)):
-            raise ValueError("Invalid XCard built-in face record")
-        size = len(node.args[0].value)
-        if not 1 <= size <= 512 or (dimension is not None and size != dimension):
-            raise ValueError("Invalid XCard built-in face feature length")
-        dimension = size
-    return len(lines), dimension
+            raise ValueError(f"Invalid XCard built-in face record at line {number}: syntax") from error
+        if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+                and node.func.id == "bytearray" and len(node.args) == 1 and not node.keywords):
+            node = node.args[0]
+        # Python 3.7 represents bytes literals as ast.Bytes, while newer
+        # versions use ast.Constant.
+        if not isinstance(node, ast.Constant) and type(node).__name__ != "Bytes":
+            raise ValueError(f"Invalid XCard built-in face record at line {number}: expected bytes or bytearray(bytes)")
+        feature = ast.literal_eval(node)
+        if not isinstance(feature, bytes):
+            raise ValueError(f"Invalid XCard built-in face record at line {number}: expected bytes or bytearray(bytes)")
+        if not 1 <= len(feature) <= 512 or (records and len(feature) != len(records[0])):
+            raise ValueError(f"Invalid XCard built-in face feature length at line {number}")
+        records.append(feature)
+    if not 1 <= len(records) <= 256:
+        raise ValueError("XCard built-in face database must contain 1 to 256 records")
+    return records
+
+
+def validate_xcard_face_database(path):
+    records = read_xcard_face_database(path)
+    return len(records), len(records[0])
 
 
 def stage_xcard_default_filesystem(source, destination):
@@ -162,7 +177,7 @@ def stage_xcard_default_filesystem(source, destination):
             raise ValueError(f"XCard boot frame missing or empty: {frame}")
         if (source / name).exists():
             raise ValueError(f"SPIFFS source conflicts with XCard boot frame: {name}")
-    validate_xcard_face_database(XCARD_FACE_DATABASE)
+    face_records = read_xcard_face_database(XCARD_FACE_DATABASE)
     if (source / XCARD_FACE_DATABASE.name).exists():
         raise ValueError("SPIFFS source conflicts with XCard built-in face database")
     shutil.copytree(source, destination)
@@ -172,7 +187,9 @@ def stage_xcard_default_filesystem(source, destination):
             path.unlink()
     for name in XCARD_BOOT_FRAME_NAMES:
         shutil.copy2(XCARD_BOOT_FRAMES / name, destination / name)
-    shutil.copy2(XCARD_FACE_DATABASE, destination / XCARD_FACE_DATABASE.name)
+    # Write a BOM-free ASCII file in the format consumed by the K210 loader.
+    (destination / XCARD_FACE_DATABASE.name).write_text(
+        "".join(f"bytearray({feature!r})\n" for feature in face_records), encoding="ascii")
     return destination
 
 
