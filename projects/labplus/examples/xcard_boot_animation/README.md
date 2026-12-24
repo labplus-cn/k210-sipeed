@@ -29,10 +29,12 @@
 ## 安装与回退
 
 1. 编译包含最新 `builtin_py/labplus_owl_xcard` 的 K210 固件并烧录到摄像头。
-2. 将 `frames` 中六个 JPEG 文件放到 K210 文件系统 `/flash/` 根目录，文件名保持不变。默认打包资源目录没有自动包含这些示例帧；如制作测试包，应在包含现有资源的独立 SPIFFS 源目录加入六帧，再用 `pack_firmware.py --board owl_xcard --fs-dir <目录>` 打包。
+2. 使用 `pack_firmware.py --board owl_xcard` 默认打包时，脚本会把 `frames` 中六个 JPEG 临时合并进默认 SPIFFS 资源，再生成文件系统镜像；其他板型不受影响。显式指定 `--fs-dir` 或 `--spiffs` 时，脚本使用指定内容，需自行确保六帧位于镜像根目录。也可以通过设备文件传输工具将六帧单独复制到 `/flash/` 根目录。
 3. 重新上电查看效果。移除或改名 `/flash/xboot0.jpg` 后，下一次启动恢复原有静态画面。
 
 重建或刷写完整 SPIFFS 镜像会替换设备上的文件系统内容，包括用户人脸、颜色和分类器数据；测试前应备份需要保留的数据。仅更新固件及复制单个图片的实际操作方式取决于设备的文件传输和烧录工具。
+
+独立测试文件系统镜像生成在 `build/owl_xcard/maixpy_spiffs_animation.img`。它包含默认资源和六帧，不包含设备上已有的用户数据；动画还需要包含 `boot_animation.py` 的新固件。
 
 ## 启动和串口测量
 

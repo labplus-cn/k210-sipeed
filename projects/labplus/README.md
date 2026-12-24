@@ -268,6 +268,8 @@ python3 pack_firmware.py -b owl_xcard
 
 默认使用 `build/owl_xcard/labplus.bin`，输出 `build/owl_xcard/labplus_owl_xcard_package-YYYY-MM-DD.kfpkg`。Linux 或 WSL 下可添加 `--build` 先编译固件。默认打包将 `uint8_mnist_cnn_model.kmodel` 写入 K210 Flash `0x610000`，并校验打包后的模型内容。
 
+默认生成的 XCard SPIFFS 镜像还包含[六帧开机动画示例图片](examples/xcard_boot_animation/README.md)。显式指定 `--fs-dir` 或 `--spiffs` 时按指定资源生成或使用镜像，不自动添加图片。刷写完整文件系统镜像会替换摄像头已有文件，包含人脸、颜色和分类器数据，应先备份。
+
 `0xC50000` 当前沿用原路标模型 `qingjiao3.kmodel`，仅作果蔬接口联调占位，正式果蔬模型后续替换；现阶段输出不能用于果蔬类别或好坏判断。替换时应核对模型输入、输出、类别与 Flash 边界，并同步调整打包脚本对原模型的校验。
 
 XCard 不使用画布和宋体字库。默认打包在模型镜像临时副本中清空宋体区域 `[0x645000, 0x845000)`，再从 `0x610000` 写入 CNN 模型，实际占用 `[0x610000, 0x6964EC)`，其中一部分覆盖原宋体区域；保留 `0xC50000` 的原路标占位模型。3.1 原始镜像和其他版型不受影响。剩余宋体区域仍属于连续烧录的模型镜像。显式使用 `--models` 时不自动替换，必须提供在 `0x610000` 含配套 CNN 的镜像，脚本会校验。

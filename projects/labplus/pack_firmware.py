@@ -40,6 +40,8 @@ XCARD_DIGIT_SHA256 = "923e1c8464a8043468a483e071465c31480fe424660b999ebcbd6d73e4
 XCARD_TARGET_MODEL_ADDR = 0xC50000
 XCARD_TARGET_RESOURCE = PROJECT / "k210_model" / "0xc50000_qingjiao3.kmodel"
 XCARD_TARGET_INPUT_SHAPE = (192, 192, 3)
+XCARD_BOOT_FRAMES = PROJECT / "examples" / "xcard_boot_animation" / "frames"
+XCARD_BOOT_FRAME_NAMES = tuple(f"xboot{i}.jpg" for i in range(6))
 # KFlash adds a 5-byte boot header and a 32-byte SHA-256 digest.
 BOOT_OVERHEAD = 37
 
@@ -117,6 +119,22 @@ def generate_spiffs(source, image, config_path, config, executable=None):
         if staged.stat().st_size != expected_size:
             raise ValueError(f"SPIFFS image must be exactly 0x{expected_size:X} bytes")
         os.replace(staged, image)
+
+
+def stage_xcard_default_filesystem(source, destination):
+    """Add XCard's boot frames to a temporary copy of the default resources."""
+    if not source.is_dir():
+        raise ValueError(f"SPIFFS source directory not found: {source}")
+    for name in XCARD_BOOT_FRAME_NAMES:
+        frame = XCARD_BOOT_FRAMES / name
+        if not frame.is_file() or not frame.stat().st_size:
+            raise ValueError(f"XCard boot frame missing or empty: {frame}")
+        if (source / name).exists():
+            raise ValueError(f"SPIFFS source conflicts with XCard boot frame: {name}")
+    shutil.copytree(source, destination)
+    for name in XCARD_BOOT_FRAME_NAMES:
+        shutil.copy2(XCARD_BOOT_FRAMES / name, destination / name)
+    return destination
 
 
 def validate_partitions(partitions, flash_end=FLASH_END):
@@ -334,7 +352,10 @@ def pack(args):
         image = args.spiffs
         if image is None:
             image = temp / "maixpy_spiffs.img"
-            generate_spiffs(fs_dir, image, config_path, config, args.mkspiffs)
+            image_source = fs_dir
+            if args.board == "owl_xcard" and args.fs_dir is None:
+                image_source = stage_xcard_default_filesystem(fs_dir, temp / "xcard-fs")
+            generate_spiffs(image_source, image, config_path, config, args.mkspiffs)
         if image.stat().st_size != spiffs_size:
             raise ValueError(f"SPIFFS image must be exactly 0x{spiffs_size:X} bytes")
 
