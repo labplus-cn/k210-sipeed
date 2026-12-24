@@ -8,6 +8,7 @@ from board import button, LED
 from display import *
 # from modules import ws2812
 import gc
+import sys
 from fpioa_manager import fm
 from self_learning_classifier import *
 from face_recognization import *
@@ -93,22 +94,34 @@ class AICamera(object):
           
         self.lcd.init(freq=15000000, invert=1)
         self.lcd.rotation(2)
+        play = None
         try:
             from boot_animation import play
             animated = play(self.lcd, self.uart)
         except Exception as e:
             print('[boot animation] unavailable:', e)
             animated = False
+        finally:
+            # __init__ remains on the stack while uart_listen runs. Do not keep
+            # the one-shot animation module alive for the lifetime of the camera.
+            play = None
+            try:
+                sys.modules.pop('boot_animation', None)
+            except AttributeError:
+                pass
         try:
             if not animated:
                 background = image.Image('/flash/gansu.jpg', copy_to_fb=True)
-                self.lcd.display(background)
-                del background
+                try:
+                    self.lcd.display(background)
+                finally:
+                    del background
         except Exception as e:
             self.lcd.clear(lcd.BLUE)
             self.lcd.draw_string(lcd.width()//2-100,lcd.height()//2-4, "labplus AI Camera XCard", lcd.WHITE, lcd.BLUE) 
             time.sleep(1)
 
+        gc.collect()
         self.change_camera()
 
         # button
@@ -551,8 +564,8 @@ class AICamera(object):
                     _threshold = CMD[8] / 10 if CMD[9] == 0xA5 else 6
                     storage_path = self._workspace_path(CMD, 'slc')
                     if storage_path is not None:
-                        if _class_num != 2:
-                            raise ValueError('workspace classifier requires two classes')
+                        if not 2 <= _class_num <= 255:
+                            raise ValueError('workspace classifier requires 2..255 classes')
                         if _sample_num not in (20, 30, 40):
                             raise ValueError('workspace requires 20, 30 or 40 training images')
                     self.slc=Self_learning_classifier(sensor=self.sensor, kpu=self.kpu, lcd=self.lcd, class_num=_class_num, sample_num=_sample_num, threshold=_threshold, storage_path=storage_path)

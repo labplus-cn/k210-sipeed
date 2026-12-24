@@ -6,7 +6,7 @@ import os
 from display import Draw_CJK_String, PROMPT_TEXT_COLOR
 
 class Self_learning_classifier(object):
-  def __init__(self, kpu=None, lcd=None, sensor=None, class_num=1, sample_num=5, threshold=6, storage_path=None):
+  def __init__(self, kpu=None, lcd=None, sensor=None, class_num=2, sample_num=5, threshold=6, storage_path=None):
     try:
         self.model = None
         self.classifier = None
@@ -16,6 +16,7 @@ class Self_learning_classifier(object):
         self.sample_num = sample_num
         self.requested_class_num = class_num
         self.requested_sample_num = sample_num
+        self.trained = False
         self.threshold = threshold
         self.sensor = sensor
         self.kpu = kpu
@@ -65,6 +66,7 @@ class Self_learning_classifier(object):
   def start_new_training(self):
     if self.flag_add_class or self.flag_add_sample or self.flag_train:
         raise RuntimeError('classifier training already in progress')
+    self.trained = False
     if self.storage_path is not None:
         # A loaded classifier contains the previous samples. Start a fresh
         # classifier while retaining its saved file until training completes.
@@ -115,14 +117,20 @@ class Self_learning_classifier(object):
 
   # train
   def train(self):
-    self.classifier.train()
-    self.flag_train=0
+    try:
+      self.classifier.train()
+    finally:
+      self.flag_train=0
     if self.storage_path is not None:
       self.save_classifier(self.storage_path)
+    self.trained = True
 
   def predict(self):
     gc.collect()
     self.img = self.sensor.snapshot()
+    if not self.trained:
+        self._show_message('请先录入训练')
+        return None, None
     res_index = None
     min_dist = None
     res_index, min_dist = self.classifier.predict(self.img)
@@ -149,14 +157,29 @@ class Self_learning_classifier(object):
 
   def load_classifier(self, name="classes.classifier"):
     if self._classifier_exists(name):
+      self.trained = False
       self.classifier = None
       gc.collect()
       self.classifier, self.class_num, self.sample_num = self.kpu.classifier.load(self.model, name)
-      if self.storage_path is not None and self.class_num != 2:
-        raise ValueError('saved workspace classifier is not binary')
+      if self.storage_path is not None:
+        if not 2 <= self.class_num <= 255:
+          raise ValueError('invalid saved workspace classifier class count')
+        if self.class_num != self.requested_class_num:
+          # Do not change the old file while creating a fresh classifier.
+          # Do not silently predict with a different number of classes.
+          self.classifier = None
+          gc.collect()
+          self.class_num = self.requested_class_num
+          self.sample_num = self.requested_sample_num
+          self.classifier = self.kpu.classifier(self.model, self.class_num, self.sample_num)
+          self.img = self.sensor.snapshot()
+          self._show_message('类别数变化 请重新录入')
+          time.sleep_ms(1500)
+          return False
       self.img = self.sensor.snapshot()
       self._show_message('载入已保存模型')
       time.sleep_ms(1500)
+      self.trained = True
       return True
     else:
       self.img = self.sensor.snapshot()

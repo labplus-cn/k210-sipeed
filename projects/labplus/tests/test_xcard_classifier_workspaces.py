@@ -294,6 +294,33 @@ class WorkspaceTests(unittest.TestCase):
                 camera._process_uart_frame(packet(1))
                 self.assertEqual(camera.color.threshold_list, [(1, 2, 3, 4, 5, 6)])
 
+    def test_online_color_write_failure_preserves_offline_file(self):
+        source = PROJECT / 'builtin_py' / 'labplus_owl_xcard' / 'color.py'
+        tree = ast.parse(source.read_text(encoding='utf-8'))
+        node = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'Color')
+        env = {'time': SimpleNamespace(sleep_ms=lambda _: None)}
+        exec(compile(ast.Module(body=[node], type_ignores=[]), str(source), 'exec'), env)
+        original_open = open
+        with tempfile.TemporaryDirectory() as directory:
+            offline = os.path.join(directory, 'xcard_color_offline.txt')
+            with original_open(offline, 'w') as f:
+                f.write('(1, 2, 3, 4, 5, 6)\n')
+            def mapped_open(path, mode='r', *args, **kwargs):
+                target = os.path.join(directory, str(path).rsplit('/', 1)[-1])
+                if target.endswith('xcard_color_creative.txt') and mode == 'a':
+                    raise OSError('write failed')
+                return original_open(target, mode, *args, **kwargs)
+            obj = object.__new__(env['Color'])
+            obj.record_path = '/flash/xcard_color_creative.txt'
+            obj.read_only = False
+            obj.threshold_list, obj.index = [], -1
+            with patch('builtins.open', mapped_open):
+                obj.clear_data()
+                with self.assertRaisesRegex(OSError, 'write failed'):
+                    obj.save_data((7, 8, 9, 10, 11, 12))
+            with original_open(offline) as f:
+                self.assertEqual(f.read(), '(1, 2, 3, 4, 5, 6)\n')
+
     def test_offline_color_missing_or_empty_fails_without_creating_data(self):
         source = PROJECT / 'builtin_py' / 'labplus_owl_xcard' / 'color.py'
         tree = ast.parse(source.read_text(encoding='utf-8'))
@@ -467,11 +494,169 @@ class WorkspaceTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             camera.process_cmd(command)
         command[11], command[5] = 1, 3
+        camera.process_cmd(command)
+        self.assertEqual(observed[-1]['class_num'], 3)
+        command[5] = 1
         with self.assertRaises(ValueError):
             camera.process_cmd(command)
         command[10], command[5] = 0, 3
         camera.process_cmd(command)
         self.assertIsNone(observed[-1]['storage_path'])
+
+    def test_uart_dynamic_classifier_counts_for_both_workspaces(self):
+        camera, env = load_camera('labplus_owl_xcard')
+        seen = []
+        env['Self_learning_classifier'] = lambda **kw: seen.append(kw) or object()
+        for count, slot in ((2, 1), (3, 1), (4, 2), (255, 2)):
+            packet = [0xaa, 0xbb, 1, 6, 1, count, 20, 1, 60, 0xa5, 0xc7, slot, 0]
+            packet.append(sum(packet) & 255)
+            camera._uart_rx.extend(packet)
+            camera.uart_handle()
+            self.assertEqual(camera.responses[-1][2:7], bytes((1, 1, 0xfd, 6, 1)))
+            self.assertEqual(seen[-1]['class_num'], count)
+            self.assertEqual(seen[-1]['storage_path'],
+                             '/flash/xcard_slc_%s.classifier' % ('offline' if slot == 1 else 'creative'))
+
+    def test_changed_class_count_keeps_files_until_new_save(self):
+        files = {'/flash/xcard_slc_offline.classifier': (2, 'old'),
+                 '/flash/xcard_slc_creative.classifier': (4, 'other')}
+        cls = classifier_class(set())
+        cls._classifier_exists.__globals__['os'] = SimpleNamespace(
+            listdir=lambda _: [key.rsplit('/', 1)[-1] for key in files])
+        class Native:
+            def __init__(self, count, value): self.count, self.value = count, value
+            def train(self): pass
+            def save(self, path): files[path] = (self.count, self.value)
+        class Factory:
+            def __call__(self, model, count, samples): return Native(count, 'fresh')
+            def load(self, model, path):
+                count, value = files[path]
+                return Native(count, value), count, 20
+        obj = object.__new__(cls)
+        obj.model, obj.storage_path = 'model', '/flash/xcard_slc_offline.classifier'
+        obj.classifier = Native(3, 'initial')
+        obj.requested_class_num, obj.requested_sample_num = 3, 20
+        obj.flag_add_class = obj.flag_add_sample = obj.flag_train = 0
+        obj.sensor = SimpleNamespace(snapshot=lambda: object())
+        obj.lcd = SimpleNamespace(display=lambda _: None)
+        obj.kpu = SimpleNamespace(classifier=Factory(), deinit=lambda _: None)
+        messages = []
+        obj._show_message = messages.append
+        self.assertFalse(obj.load_classifier(obj.storage_path))
+        self.assertFalse(obj.trained)
+        self.assertEqual(obj.classifier.count, 3)
+        self.assertEqual(files[obj.storage_path], (2, 'old'))
+        self.assertIn('重新录入', messages[-1])
+        obj.start_new_training()
+        obj.classifier.value = 'new'
+        obj.train()
+        self.assertTrue(obj.trained)
+        self.assertEqual(files[obj.storage_path], (3, 'new'))
+        self.assertEqual(files['/flash/xcard_slc_creative.classifier'], (4, 'other'))
+        self.assertTrue(obj.load_classifier(obj.storage_path))
+        self.assertTrue(obj.trained)
+        self.assertEqual((obj.class_num, obj.classifier.value), (3, 'new'))
+        obj.__del__()
+
+    def test_bidirectional_retraining_and_failed_write_keep_other_workspace(self):
+        paths = {'offline': '/flash/xcard_slc_offline.classifier',
+                 'creative': '/flash/xcard_slc_creative.classifier'}
+        files = {paths['offline']: (2, 'offline-old'),
+                 paths['creative']: (2, 'creative-old')}
+        cls = classifier_class(set())
+        cls._classifier_exists.__globals__['os'] = SimpleNamespace(
+            listdir=lambda _: [key.rsplit('/', 1)[-1] for key in files])
+
+        class Native:
+            def __init__(self, count, value):
+                self.count, self.value, self.fail = count, value, False
+            def train(self):
+                if self.fail == 'train':
+                    raise OSError('train failed')
+            def save(self, path):
+                files[path] = (self.count, self.value)
+                if self.fail == 'write':
+                    raise OSError('partial write')
+        class Factory:
+            def __call__(self, model, count, samples): return Native(count, 'empty')
+            def load(self, model, path):
+                count, value = files[path]
+                return Native(count, value), count, 20
+        def open_workspace(name, count):
+            obj = object.__new__(cls)
+            obj.model, obj.storage_path = 'model', paths[name]
+            obj.classifier = Native(count, 'initial')
+            obj.requested_class_num, obj.requested_sample_num = count, 20
+            obj.flag_add_class = obj.flag_add_sample = obj.flag_train = 0
+            obj.sensor = SimpleNamespace(snapshot=lambda: object())
+            obj.lcd = SimpleNamespace(display=lambda _: None)
+            obj.kpu = SimpleNamespace(classifier=Factory(), deinit=lambda _: None)
+            obj.load_classifier(obj.storage_path)
+            return obj
+
+        for name, other, count in (('creative', 'offline', 3), ('offline', 'creative', 4)):
+            with self.subTest(workspace=name):
+                before = files[paths[other]]
+                obj = open_workspace(name, count)
+                self.assertFalse(obj.trained)
+                self.assertEqual(files[paths[other]], before)
+                obj.start_new_training()
+                obj.classifier.value = name + '-new'
+                obj.train()
+                obj.__del__()
+                restored = open_workspace(name, count)
+                self.assertEqual((restored.class_num, restored.classifier.value), (count, name + '-new'))
+                self.assertEqual(files[paths[other]], before)
+                restored.__del__()
+
+        obj = open_workspace('creative', 3)
+        offline_before = files[paths['offline']]
+        obj.start_new_training()
+        obj.flag_train = 1
+        obj.classifier.fail = 'train'
+        with self.assertRaisesRegex(OSError, 'train failed'):
+            obj.train()
+        self.assertEqual(obj.flag_train, 0)
+        self.assertEqual(files[paths['offline']], offline_before)
+        obj.classifier.fail = 'write'
+        obj.classifier.value = 'partial'
+        with self.assertRaisesRegex(OSError, 'partial write'):
+            obj.train()
+        self.assertFalse(obj.trained)
+        self.assertEqual(files[paths['offline']], offline_before)
+        obj.__del__()
+        restored = open_workspace('offline', 4)
+        self.assertEqual(restored.classifier.value, 'offline-new')
+        restored.__del__()
+
+    def test_prediction_requires_trained_or_loaded_classifier(self):
+        cls = classifier_class(set())
+        calls, messages = [], []
+        class Native:
+            def train(self): calls.append('train')
+            def predict(self, image):
+                calls.append('predict')
+                return 1, 3
+        obj = object.__new__(cls)
+        obj.model, obj.storage_path = 'model', None
+        obj.classifier = Native()
+        obj.kpu = SimpleNamespace(deinit=lambda _: None)
+        obj.sensor = SimpleNamespace(snapshot=lambda: object())
+        obj._show_message = messages.append
+        obj.threshold = 6
+        obj.flag_add_class = obj.flag_add_sample = obj.flag_train = 0
+        obj.trained = False
+        self.assertEqual(obj.predict(), (None, None))
+        self.assertEqual(calls, [])
+        self.assertIn('请先录入训练', messages)
+        obj.train()
+        self.assertTrue(obj.trained)
+        self.assertEqual(obj.predict(), (1, 3))
+        obj.start_new_training()
+        self.assertFalse(obj.trained)
+        self.assertEqual(obj.predict(), (None, None))
+        self.assertEqual(calls, ['train', 'predict'])
+        obj.__del__()
 
     def test_training_saves_selected_workspace_and_releases_resources(self):
         cls = classifier_class(set())
@@ -547,6 +732,7 @@ class WorkspaceTests(unittest.TestCase):
             def __del__(self): events.append('release')
         obj.classifier = Native()
         obj.model, obj.storage_path = 'model', name
+        obj.requested_class_num, obj.requested_sample_num = 2, 20
         obj.sensor = SimpleNamespace(snapshot=lambda: object())
         obj.lcd = SimpleNamespace(display=lambda img: None)
         loaded = SimpleNamespace(__del__=lambda: events.append('loaded release'))
