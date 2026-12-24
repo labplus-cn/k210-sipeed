@@ -12,8 +12,9 @@ FRAME_PATH = '/flash/xboot%d.jpg'
 def play(lcd, uart):
     """Display installed JPEG frames until complete or UART traffic arrives.
 
-    Returns True if at least one frame was displayed. Input remains in the
-    UART buffer for the normal listener; this function never reads commands.
+    Returns True if a frame was displayed or UART traffic interrupted playback.
+    Input remains in the UART buffer for the normal listener; this function
+    never reads commands.
     """
     try:
         os.stat(FRAME_PATH % 0)
@@ -44,9 +45,15 @@ def play(lcd, uart):
                 break
     except Exception as error:
         print('[boot animation] frame error:', error)
+        try:
+            if uart.any():
+                interrupted = True
+                return True
+        except Exception:
+            pass
         return False
     finally:
         gc.collect()
         print('[boot animation] frames={}, elapsed={} ms, uart_pending={}'.format(
             shown, time.ticks_diff(time.ticks_ms(), start), interrupted))
-    return shown > 0
+    return shown > 0 or interrupted

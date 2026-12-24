@@ -7,6 +7,7 @@ import unittest
 from unittest.mock import patch
 
 PATH = Path(__file__).resolve().parents[1] / 'builtin_py/labplus_owl_xcard/boot_animation.py'
+BOOT_PATH = PATH.with_name('_boot.py')
 
 
 class Clock:
@@ -67,10 +68,57 @@ class BootAnimationTests(unittest.TestCase):
         self.assertTrue(self.pending)
         self.assertEqual(self.clock.now, 0)
 
+    def test_uart_pending_before_first_frame_skips_static_fallback(self):
+        self.pending = True
+        self.assertTrue(self.module.play(self.lcd, self.uart))
+        self.assertEqual(self.calls, [])
+        self.assertEqual(self.displayed, [])
+        self.assertTrue(self.pending)
+        self.assertEqual(self.clock.now, 0)
+
     def test_missing_later_frame_uses_fallback(self):
         self.missing.add('/flash/xboot2.jpg')
         self.assertFalse(self.module.play(self.lcd, self.uart))
         self.assertEqual(len(self.displayed), 2)
+
+    def test_frame_error_with_uart_pending_skips_fallback(self):
+        def fail(path, copy_to_fb):
+            self.pending = True
+            raise OSError('bad frame')
+        self.module.image.Image = fail
+        self.assertTrue(self.module.play(self.lcd, self.uart))
+        self.assertTrue(self.pending)
+        self.assertEqual(self.displayed, [])
+
+    def test_download_button_is_processed_before_animation_import(self):
+        class DownloadModeReached(Exception): pass
+        class GPIO:
+            GPIO0 = GPIO1 = GPIO2 = GPIOHS1 = GPIOHS2 = OUT = IN = 0
+            def __init__(self, *args): pass
+            def value(self, *args): return 0
+        class DownloadClock:
+            def ticks_ms(self): return 0
+            def sleep_ms(self, ms):
+                if ms == 50:
+                    raise DownloadModeReached()
+        shown = []
+        clock = DownloadClock()
+        image = SimpleNamespace(Image=lambda: SimpleNamespace(draw_string=lambda *a, **kw: None))
+        lcd = SimpleNamespace(init=lambda **kw: None, rotation=lambda _: None,
+                              display=shown.append, deinit=lambda: None)
+        fm = SimpleNamespace(register=lambda *a, **kw: None,
+                             fpioa=SimpleNamespace(GPIO0=0, GPIO1=1, GPIO2=2,
+                                                   GPIOHS1=3, GPIOHS2=4))
+        modules = {'os': SimpleNamespace(listdir=lambda _: ['sd'], chdir=lambda _: None),
+                   'sys': SimpleNamespace(path=[]), 'time': clock, 'utime': clock,
+                   'Maix': SimpleNamespace(GPIO=GPIO), 'fpioa_manager': SimpleNamespace(fm=fm),
+                   'lcd': lcd, 'image': image,
+                   'display': SimpleNamespace(Draw_CJK_String=lambda *a, **kw: None,
+                                              PROMPT_TEXT_COLOR=(255, 204, 0))}
+        with patch.dict(sys.modules, modules):
+            with self.assertRaises(DownloadModeReached):
+                exec(compile(BOOT_PATH.read_text(encoding='utf-8'), str(BOOT_PATH), 'exec'), {})
+        self.assertEqual(len(shown), 1)
 
 
 if __name__ == '__main__':
