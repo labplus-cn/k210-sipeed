@@ -42,7 +42,7 @@ XCARD_TARGET_MODEL_ADDR = 0xC50000
 XCARD_TARGET_RESOURCE = PROJECT / "k210_model" / "0xc50000_qingjiao3.kmodel"
 XCARD_TARGET_INPUT_SHAPE = (192, 192, 3)
 XCARD_BOOT_FRAMES = PROJECT / "examples" / "xcard_boot_animation" / "frames"
-XCARD_BOOT_FRAME_NAMES = tuple(f"xboot{i}.jpg" for i in range(3))
+XCARD_BOOT_FRAME_NAMES = tuple(f"xboot{i}.jpg" for i in range(8))
 XCARD_FACE_DATABASE = PROJECT / "spiffs" / "owl_xcard" / "xcard_face_builtin.txt"
 XCARD_UNUSED_FILES = (
     "logo.jpg", "logo320.jpg", "startup.jpg", "white240.jpg", "white320.jpg",

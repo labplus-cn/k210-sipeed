@@ -128,7 +128,7 @@ class AICamera(object):
         # boot always leaves a visible logo, even when UART console logs are
         # unavailable to the user.
         try:
-            boot_logo_path = '/flash/xboot2.jpg' if animated else '/flash/gansu.jpg'
+            boot_logo_path = '/flash/xboot7.jpg' if animated else '/flash/gansu.jpg'
             boot_logo = image.Image(boot_logo_path, copy_to_fb=True)
             try:
                 self.lcd.display(boot_logo)
