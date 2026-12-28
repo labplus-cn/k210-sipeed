@@ -87,8 +87,8 @@ class FaceInterfaceTests(unittest.TestCase):
                     self.assertEqual(selected[-1]['record_path'], '/flash/xcard_face_' + suffix + '.txt')
                     init = next(frame for frame in host_wire.frames if frame[3:5] == bytes((5, 1)))
                     self.assertEqual(init[10:13], bytes((0xc7, workspace, source)))
-                    for payload, expected in (([0, 255, 0, 255], {'status': 0, 'id': None, 'score': None}),
-                                              ([1, 65, 0, 255], {'status': 1, 'id': None, 'score': .65}),
+                    for payload, expected in (([0, 255, 0, 255], {'status': 0, 'id': None, 'score': None, 'source': None}),
+                                              ([1, 65, 0, 255], {'status': 1, 'id': None, 'score': .65, 'source': None}),
                                               ([2, 1, 88, source], {'status': 2, 'id': 1, 'score': .88, 'source': source})):
                         camera.AI_Uart_CMD(1, 5, 3, payload)
                         frame = host_wire.read()

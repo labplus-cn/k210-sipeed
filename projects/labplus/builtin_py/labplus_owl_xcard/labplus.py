@@ -8,7 +8,6 @@ from board import button, LED
 from display import *
 # from modules import ws2812
 import gc
-import sys
 from fpioa_manager import fm
 from self_learning_classifier import *
 from face_recognization import *
@@ -43,6 +42,21 @@ SLC_WORKSPACE_CREATIVE = 2
 FACE_CONFIRM_FRAMES = 3
 FACE_DATA_USER = 0
 FACE_DATA_BUILTIN = 1
+
+def show_boot_logo(screen):
+    try:
+        frame = image.Image('/flash/gansu.jpg', copy_to_fb=True)
+        try:
+            screen.display(frame)
+        finally:
+            del frame
+        return True
+    except Exception as error:
+        print('[boot logo]', error)
+        return False
+    finally:
+        gc.collect()
+
 
 class AICamera(object):
     class K210:
@@ -94,52 +108,17 @@ class AICamera(object):
           
         self.lcd.init(freq=15000000, invert=1)
         self.lcd.rotation(2)
-        play = None
-        try:
-            from boot_animation import play
-            animated = play(self.lcd, self.uart)
-        except Exception as e:
-            print('[boot animation] unavailable:', e)
-            animated = False
-        finally:
-            # __init__ remains on the stack while uart_listen runs. Do not keep
-            # the one-shot animation module alive for the lifetime of the camera.
-            play = None
-            try:
-                sys.modules.pop('boot_animation', None)
-            except AttributeError:
-                pass
-        try:
-            if not animated:
-                background = image.Image('/flash/gansu.jpg', copy_to_fb=True)
-                try:
-                    self.lcd.display(background)
-                finally:
-                    del background
-        except Exception as e:
-            self.lcd.clear(lcd.BLUE)
-            self.lcd.draw_string(lcd.width()//2-100,lcd.height()//2-4, "labplus AI Camera XCard", lcd.WHITE, lcd.BLUE) 
-            time.sleep(1)
-
-        gc.collect()
-        self.change_camera()
-        # Camera sensor startup can disturb the LCD's previous contents.
-        # Restore one final boot image after the sensor reset so a successful
-        # boot always leaves a visible logo, even when UART console logs are
-        # unavailable to the user.
-        try:
-            boot_logo_path = '/flash/xboot11.jpg' if animated else '/flash/gansu.jpg'
-            boot_logo = image.Image(boot_logo_path, copy_to_fb=True)
-            try:
-                self.lcd.display(boot_logo)
-            finally:
-                del boot_logo
-        except Exception as e:
-            print('[boot logo] restore failed:', e)
+        if not show_boot_logo(self.lcd):
             self.lcd.clear(lcd.BLUE)
             self.lcd.draw_string(lcd.width()//2-100, lcd.height()//2-4,
                                  "labplus AI Camera XCard", lcd.WHITE, lcd.BLUE)
-        gc.collect()
+
+        self.change_camera()
+        # Sensor initialization can disturb the LCD contents.
+        if not show_boot_logo(self.lcd):
+            self.lcd.clear(lcd.BLUE)
+            self.lcd.draw_string(lcd.width()//2-100, lcd.height()//2-4,
+                                 "labplus AI Camera XCard", lcd.WHITE, lcd.BLUE)
 
         # button
         self.btn_A = button(13,False)
@@ -978,13 +957,10 @@ class AICamera(object):
             time.sleep(1)
         self.k210.lcd_test = False
         time.sleep(1)
-        try:
-            background = image.Image('/flash/gansu.jpg', copy_to_fb=True)
-            self.lcd.display(background)
-            del background
-        except Exception as e:
+        if not show_boot_logo(self.lcd):
             self.lcd.clear(lcd.BLUE)
-            self.lcd.draw_string(lcd.width()//2-100,lcd.height()//2-4, "labplus AI Camera XCard", lcd.WHITE, lcd.BLUE) 
+            self.lcd.draw_string(lcd.width()//2-100, lcd.height()//2-4,
+                                 "labplus AI Camera XCard", lcd.WHITE, lcd.BLUE)
 
     def sensor_test(self):
         self.lcd.display(self.sensor.snapshot())
@@ -1050,14 +1026,9 @@ except Exception as e:
         # console may not be connected when this camera is powered alone.
         lcd.init(freq=15000000, invert=1)
         lcd.rotation(2)
-        try:
-            error_logo = image.Image('/flash/gansu.jpg', copy_to_fb=True)
-            try:
-                lcd.display(error_logo)
-            finally:
-                del error_logo
+        if show_boot_logo(lcd):
             text_color, text_bg = lcd.BLACK, lcd.WHITE
-        except Exception:
+        else:
             lcd.clear(lcd.BLUE)
             text_color, text_bg = lcd.WHITE, lcd.BLUE
         lcd.draw_string(2, 200, s[:38], text_color, text_bg)

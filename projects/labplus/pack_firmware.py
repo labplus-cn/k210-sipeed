@@ -41,12 +41,12 @@ XCARD_DIGIT_SHA256 = "923e1c8464a8043468a483e071465c31480fe424660b999ebcbd6d73e4
 XCARD_TARGET_MODEL_ADDR = 0xC50000
 XCARD_TARGET_RESOURCE = PROJECT / "k210_model" / "0xc50000_qingjiao3.kmodel"
 XCARD_TARGET_INPUT_SHAPE = (192, 192, 3)
-XCARD_BOOT_FRAMES = PROJECT / "examples" / "xcard_boot_animation" / "frames"
-XCARD_BOOT_FRAME_NAMES = tuple(f"xboot{i}.jpg" for i in range(12))
+XCARD_BOOT_LOGO = PROJECT / "spiffs" / "owl_xcard" / "xcard_boot.jpg"
 XCARD_FACE_DATABASE = PROJECT / "spiffs" / "owl_xcard" / "xcard_face_builtin.txt"
 XCARD_UNUSED_FILES = (
     "logo.jpg", "logo320.jpg", "startup.jpg", "white240.jpg", "white320.jpg",
     *(f"dog/dog{i}.jpg" for i in range(1, 5)),
+    *(f"xboot{i}.jpg" for i in range(12)),
 )
 # KFlash adds a 5-byte boot header and a 32-byte SHA-256 digest.
 BOOT_OVERHEAD = 37
@@ -168,15 +168,13 @@ def validate_xcard_face_database(path):
 
 
 def stage_xcard_default_filesystem(source, destination):
-    """Add XCard's boot frames and built-in face database to default resources."""
+    """Add XCard's boot logo and built-in face database to default resources."""
     if not source.is_dir():
         raise ValueError(f"SPIFFS source directory not found: {source}")
-    for name in XCARD_BOOT_FRAME_NAMES:
-        frame = XCARD_BOOT_FRAMES / name
-        if not frame.is_file() or not frame.stat().st_size:
-            raise ValueError(f"XCard boot frame missing or empty: {frame}")
-        if (source / name).exists():
-            raise ValueError(f"SPIFFS source conflicts with XCard boot frame: {name}")
+    if not XCARD_BOOT_LOGO.is_file() or not XCARD_BOOT_LOGO.stat().st_size:
+        raise ValueError(f"XCard boot logo missing or empty: {XCARD_BOOT_LOGO}")
+    if (source / XCARD_BOOT_LOGO.name).exists():
+        raise ValueError("SPIFFS source conflicts with XCard boot logo")
     face_records = read_xcard_face_database(XCARD_FACE_DATABASE)
     if (source / XCARD_FACE_DATABASE.name).exists():
         raise ValueError("SPIFFS source conflicts with XCard built-in face database")
@@ -185,8 +183,8 @@ def stage_xcard_default_filesystem(source, destination):
         path = destination / name
         if path.is_file():
             path.unlink()
-    for name in XCARD_BOOT_FRAME_NAMES:
-        shutil.copy2(XCARD_BOOT_FRAMES / name, destination / name)
+    # Keep the existing firmware splash path for single-image testing.
+    shutil.copy2(XCARD_BOOT_LOGO, destination / "gansu.jpg")
     # Write a BOM-free ASCII file in the format consumed by the K210 loader.
     (destination / XCARD_FACE_DATABASE.name).write_text(
         "".join(f"bytearray({feature!r})\n" for feature in face_records), encoding="ascii")

@@ -18,6 +18,7 @@ def load_camera(board):
              ((isinstance(n.value, ast.Constant) and isinstance(n.value.value, int)) or
               (len(n.targets) == 1 and n.targets[0].id == 'UNSUPPORTED_MODE_IDS' and
                isinstance(n.value, ast.Tuple)))]
+    nodes += [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "show_boot_logo"]
     nodes += [n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "AICamera"]
     env = {"gc": gc, "time": SimpleNamespace(sleep=lambda _: None, sleep_ms=lambda _: None,
                                                ticks_ms=lambda: 0, ticks_diff=lambda a, b: a - b),

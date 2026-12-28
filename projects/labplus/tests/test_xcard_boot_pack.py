@@ -1,4 +1,4 @@
-"""Check the XCard-only boot-frame filesystem packaging path."""
+"""Check the XCard-only boot-logo filesystem packaging path."""
 import importlib.util
 from pathlib import Path
 from types import SimpleNamespace
@@ -25,7 +25,7 @@ class BootFilesystemPackagingTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     pack.validate_xcard_face_database(path)
 
-    def test_default_xcard_stages_frames_without_changing_source(self):
+    def test_default_xcard_stages_logo_without_changing_source(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             source = root / 'source'
@@ -37,28 +37,29 @@ class BootFilesystemPackagingTests(unittest.TestCase):
                 path.write_bytes(b'other boards')
             dest = root / 'staged'
             pack.stage_xcard_default_filesystem(source, dest)
-            self.assertEqual((dest / 'gansu.jpg').read_bytes(), b'existing')
+            self.assertEqual((dest / 'gansu.jpg').read_bytes(), pack.XCARD_BOOT_LOGO.read_bytes())
+            self.assertEqual((source / 'gansu.jpg').read_bytes(), b'existing')
             for name in pack.XCARD_UNUSED_FILES:
                 self.assertFalse((dest / name).exists())
                 self.assertEqual((source / name).read_bytes(), b'other boards')
-            for name in pack.XCARD_BOOT_FRAME_NAMES:
-                self.assertEqual((dest / name).read_bytes(), (pack.XCARD_BOOT_FRAMES / name).read_bytes())
-                self.assertFalse((source / name).exists())
+            name = pack.XCARD_BOOT_LOGO.name
+            self.assertFalse((dest / name).exists())
+            self.assertFalse((source / name).exists())
             self.assertEqual(pack.read_xcard_face_database(dest / pack.XCARD_FACE_DATABASE.name),
                              pack.read_xcard_face_database(pack.XCARD_FACE_DATABASE))
             self.assertFalse((source / pack.XCARD_FACE_DATABASE.name).exists())
 
-    def test_missing_or_conflicting_frame_is_rejected(self):
+    def test_missing_or_conflicting_logo_is_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             source = root / 'source'
             source.mkdir()
-            (source / 'xboot0.jpg').write_bytes(b'user data')
+            (source / pack.XCARD_BOOT_LOGO.name).write_bytes(b'user data')
             with self.assertRaisesRegex(ValueError, 'conflicts'):
                 pack.stage_xcard_default_filesystem(source, root / 'out')
-            self.assertEqual((source / 'xboot0.jpg').read_bytes(), b'user data')
-            (source / 'xboot0.jpg').unlink()
-            with patch.object(pack, 'XCARD_BOOT_FRAMES', root / 'missing'):
+            self.assertEqual((source / pack.XCARD_BOOT_LOGO.name).read_bytes(), b'user data')
+            (source / pack.XCARD_BOOT_LOGO.name).unlink()
+            with patch.object(pack, 'XCARD_BOOT_LOGO', root / 'missing.jpg'):
                 with self.assertRaisesRegex(ValueError, 'missing or empty'):
                     pack.stage_xcard_default_filesystem(source, root / 'out')
 
@@ -89,8 +90,7 @@ class BootFilesystemPackagingTests(unittest.TestCase):
                  patch.object(pack, 'validate_xcard_target_model'), patch.object(pack, 'generate_spiffs', generate), \
                  patch.object(pack, 'write_kfpkg', write):
                 pack.pack(args)
-                self.assertEqual(observed[-1], {'gansu.jpg', pack.XCARD_FACE_DATABASE.name,
-                                                *pack.XCARD_BOOT_FRAME_NAMES})
+                self.assertEqual(observed[-1], {'gansu.jpg', pack.XCARD_FACE_DATABASE.name})
                 args.fs_dir = custom
                 pack.pack(args)
                 self.assertEqual(observed[-1], {'custom.txt'})
