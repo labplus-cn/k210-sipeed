@@ -97,6 +97,64 @@ class GrayFontTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'invalid XGF1 index'):
                 self.gray_module.GrayFont.open(ADDRESS)
 
+    def test_index_read_failure_can_retry(self):
+        font = self.gray_module.GrayFont.open(ADDRESS)
+        read = self.gray_module.flash.read
+        with patch.object(self.gray_module.flash, 'read', side_effect=OSError('read failed')):
+            with self.assertRaises(OSError):
+                font.glyph('概')
+        self.assertIsNone(font.index)
+        with patch.object(self.gray_module.flash, 'read', side_effect=read):
+            self.assertEqual(len(font.glyph('概')[1]), 288)
+
+    def test_text_mask_matches_glyphs_and_outline(self):
+        # Build the expected mask independently from the packed glyphs.
+        count, = struct.unpack_from('<H', self.binary, 8)
+        offset, = struct.unpack_from('<I', self.binary, 12)
+        entries = {}
+        for i in range(count):
+            cp, advance, _ = struct.unpack_from('<HBB', self.binary, 16 + 4 * i)
+            entries[chr(cp)] = (advance, i)
+        text = '识别数字：5 概率：100.0%'
+        width, height = 640, 80
+        font = self.display._gray_font
+        for scale, radius in ((1, 0), (1, 1), (1, 2), (2, 1)):
+            with self.subTest(scale=scale, radius=radius):
+                foreground = bytearray(width * height)
+                x = 4
+                for char in text:
+                    advance, index = entries[char]
+                    glyph = self.binary[offset + index * 288:offset + (index + 1) * 288]
+                    for row in range(24):
+                        for col in range(24):
+                            packed = glyph[row * 12 + col // 2]
+                            alpha = packed & 15 if col % 2 else packed >> 4
+                            for dy in range(scale):
+                                for dx in range(scale):
+                                    px = x + col * scale + dx
+                                    py = 3 + row * scale + dy
+                                    if 0 <= px < width and 0 <= py < height:
+                                        pos = py * width + px
+                                        foreground[pos] = max(foreground[pos], alpha)
+                    x += advance * scale
+                outline = bytearray(width * height)
+                if radius:
+                    for pos, alpha in enumerate(foreground):
+                        if not alpha:
+                            continue
+                        y, x = divmod(pos, width)
+                        for yy in range(max(0, y - radius), min(height, y + radius + 1)):
+                            for xx in range(max(0, x - radius), min(width, x + radius + 1)):
+                                dst = yy * width + xx
+                                outline[dst] = max(outline[dst], alpha)
+                expected = bytes((fg << 4) | edge for fg, edge in zip(foreground, outline))
+                mask, left, top, w, h, _ = font._layout(text, 4, 3, width, height, scale, None, radius)
+                actual = bytearray(width * height)
+                for row in range(h):
+                    start = (top + row) * width + left
+                    actual[start:start + w] = mask[row * w:(row + 1) * w]
+                self.assertEqual(bytes(actual), expected)
+
     def test_blend_endpoints_and_color_channels(self):
         blend = self.gray_module._blend_pixel
         table = self.gray_module._blend_table((255, 0, 0))

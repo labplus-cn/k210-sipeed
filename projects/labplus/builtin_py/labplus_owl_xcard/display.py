@@ -197,7 +197,7 @@ def _draw_legacy_cjk(s, x, y, img, color=(255, 255, 255), scale=2, max_width=Non
     return (max(0, str_width - scale), (x - scale, y))
 
 def Draw_CJK_String(s, x, y, img, color=(255, 255, 255), scale=1, max_width=None, outline_width=0):
-    """Draw text at 1x of the 32px font, with optional black outline."""
+    """Draw text using the loaded font, with optional black outline."""
     if type(scale) is not int or scale not in (1, 2, 3):
         raise ValueError('scale must be 1, 2 or 3')
     if type(outline_width) is not int or outline_width not in (0, 1, 2):

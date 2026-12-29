@@ -93,8 +93,18 @@ def choose_font(path, chars):
 
 def encode_glyph(font, c, baseline):
     side = CELL * SAMPLES
-    im = Image.new("L", (side, side), 0)
     box = font.getbbox(c, anchor="ls")
+    # Some Latin symbols (notably '|') extend beyond the CJK cell.
+    # Fit those glyphs individually before rasterizing to avoid clipping.
+    size = font.size
+    while box[3] - box[1] > side - 2 * SAMPLES:
+        size -= 1
+        if size <= 0:
+            raise ValueError("Glyph does not fit in the cell")
+        font = font.font_variant(size=size)
+        font.set_variation_by_axes([500])
+        box = font.getbbox(c, anchor="ls")
+    im = Image.new("L", (side, side), 0)
     baseline = max(SAMPLES - box[1], min(baseline, side - SAMPLES - box[3]))
     ImageDraw.Draw(im).text((2 * SAMPLES, baseline), c, font=font, fill=255, anchor="ls")
     im = im.resize((CELL, CELL), Image.Resampling.LANCZOS)

@@ -66,8 +66,9 @@ class GrayFont:
 
     def _find(self, code):
         if self.index is None:
-            self.index = bytearray(self.count * 4)
-            flash.read(self.address + 16, self.index)
+            index = bytearray(self.count * 4)
+            flash.read(self.address + 16, index)
+            self.index = index
         lo, hi = 0, self.count
         while lo < hi:
             mid = (lo + hi) // 2

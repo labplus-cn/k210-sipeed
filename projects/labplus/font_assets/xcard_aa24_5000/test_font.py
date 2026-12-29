@@ -57,6 +57,13 @@ class FontTests(unittest.TestCase):
         info = json.loads((ROOT / "build.json").read_text(encoding="utf-8"))
         self.assertEqual(info["linked_character_count"], len(source))
         self.assertEqual(info["common_han_count"], len(set(source + previous)))
+    def test_tall_symbol_fits_cell(self):
+        index = next(i for i, (cp, _, _) in enumerate(self.entries) if cp == ord("|"))
+        offset = self.header[7] + index * GLYPH_BYTES
+        glyph = self.data[offset:offset + GLYPH_BYTES]
+        # Only a faint resampling fringe may reach the first or last row.
+        self.assertLessEqual(max(glyph[:12] + glyph[-12:]), 0x11)
+
     def test_display_strings(self):
         names = ("_boot.py", "cnn_mnist.py", "color.py", "face_recognization.py",
                  "self_learning_classifier.py", "kpu_kmodel.py", "labplus.py")
