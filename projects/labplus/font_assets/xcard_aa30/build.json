@@ -1,0 +1,15 @@
+{
+  "format": "XGF1",
+  "glyph_count": 2597,
+  "bytes": 1179054,
+  "cell": [
+    30,
+    30
+  ],
+  "bits_per_pixel": 4,
+  "font_size_px": 28,
+  "weight": 500,
+  "common_han_count": 2500,
+  "source_sha256": "763146584cf0710223441356b4395e279021b0806c196614377a7a0174ae074a",
+  "sha256": "d52e68d59f2a1607cb89fef3210d78ac881a2ded27ab4449e25b4683121236b0"
+}

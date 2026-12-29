@@ -216,4 +216,4 @@ def Draw_Prompt_Line(s, x, y, img):
     """Draw a prompt and return a safe y position for the next line."""
     _, (_, last_y) = Draw_CJK_String(s, x, y, img, color=PROMPT_TEXT_COLOR, scale=1,
                                      outline_width=PROMPT_OUTLINE_WIDTH)
-    return last_y + (32 if _gray_font is not None else max(font_noto_sans.Y_height, font_noto_sans.height) * 2) + 4
+    return last_y + (_gray_font.height if _gray_font is not None else max(font_noto_sans.Y_height, font_noto_sans.height) * 2) + 4

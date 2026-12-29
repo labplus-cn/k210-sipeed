@@ -30,11 +30,15 @@ def _blend_pixel(pixel, alpha, table):
 
 
 class GrayFont:
-    height = 32
-    width = 32
-    Y_height = 32
+    height = 26
+    width = 26
+    Y_height = 26
 
-    def __init__(self, address, count, data_offset):
+    def __init__(self, address, count, data_offset, width, height):
+        self.width = width
+        self.height = height
+        self.Y_height = height
+        self.glyph_bytes = width * height // 2
         self.address = address
         self.count = count
         self.data_offset = data_offset
@@ -52,11 +56,12 @@ class GrayFont:
         magic, width, height, bpp, flags, count, entry_size, offset = ustruct.unpack('<4sBBBBHHI', header)
         if magic != b'XGF1':
             return None
-        if (width, height, bpp, flags, entry_size) != (32, 32, 4, 0, 4):
+        if (width not in (26, 30, 32) or height != width or
+                (bpp, flags, entry_size) != (4, 0, 4)):
             raise ValueError('invalid XGF1 header')
         if not 1 <= count <= 4096 or offset != 16 + count * 4:
             raise ValueError('invalid XGF1 index')
-        return cls(address, count, offset)
+        return cls(address, count, offset, width, height)
 
     def _find(self, code):
         if self.index is None:
@@ -80,10 +85,10 @@ class GrayFont:
         if item is None:
             item = self._find(63)  # '?' for characters outside the subset
         if item is None:
-            return 32, None
+            return self.width, None
         index, advance = item
-        bitmap = bytearray(512)
-        flash.read(self.address + self.data_offset + index * 512, bitmap)
+        bitmap = bytearray(self.glyph_bytes)
+        flash.read(self.address + self.data_offset + index * self.glyph_bytes, bitmap)
         return advance, bitmap
 
     def _layout(self, text, x, y, image_width, image_height, scale, max_width, radius):
@@ -93,7 +98,7 @@ class GrayFont:
             if item[0] == key:
                 return item[1]
         anchor, start_y = x, y
-        line_height = 32 * scale
+        line_height = self.height * scale
         glyphs = []
         total = 0
         last = None
@@ -126,9 +131,9 @@ class GrayFont:
             w, h = max(0, right - left), max(0, bottom - top)
             mask = bytearray(w * h)
             for gx, gy, bitmap in glyphs:
-                for row in range(32):
-                    for col in range(32):
-                        packed = bitmap[row * 16 + (col >> 1)]
+                for row in range(self.height):
+                    for col in range(self.width):
+                        packed = bitmap[row * (self.width // 2) + (col >> 1)]
                         alpha = (packed >> 4) if not (col & 1) else (packed & 15)
                         if not alpha:
                             continue

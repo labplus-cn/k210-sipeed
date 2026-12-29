@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 PROJECT = Path(__file__).resolve().parents[1]
 SOURCE = PROJECT / 'builtin_py/labplus_owl_xcard'
-FONT = PROJECT / 'font_assets/xcard_aa32/xcard_aa32.bin'
+FONT = PROJECT / 'font_assets/xcard_aa26/xcard_aa26.bin'
 ADDRESS = 0xA50000
 
 
@@ -55,9 +55,29 @@ class GrayFontTests(unittest.TestCase):
         self.assertIsNotNone(font)
         for char in '切换模式中赵华0A%':
             advance, data = font.glyph(char)
-            self.assertTrue(1 <= advance <= 32)
-            self.assertEqual(len(data), 512)
+            self.assertTrue(1 <= advance <= 26)
+            self.assertEqual(len(data), 338)
         self.assertEqual(font.glyph('\U0001f642'), font.glyph('?'))
+
+    def test_26px_default_and_larger_font_compatibility(self):
+        self.assertEqual((self.display._gray_font.width, self.display._gray_font.height), (26, 26))
+        self.assertEqual(self.display._gray_font.glyph_bytes, 338)
+        for size in (30, 32):
+            with self.subTest(size=size):
+                older = (PROJECT / ('font_assets/xcard_aa%d/xcard_aa%d.bin' % (size, size))).read_bytes()
+                flash = ModuleType('old_flash')
+                def read(address, buf):
+                    start = address - ADDRESS
+                    buf[:] = older[start:start + len(buf)]
+                flash.read = read
+                with patch.object(self.gray_module, 'flash', flash):
+                    font = self.gray_module.GrayFont.open(ADDRESS)
+                    self.assertEqual((font.width, font.height, font.glyph_bytes),
+                                     (size, size, size * size // 2))
+                    self.assertEqual(len(font.glyph('中')[1]), size * size // 2)
+                    image = Image()
+                    font.draw('中文', 0, 0, image, (255, 255, 255), 1, None, 1)
+                    self.assertNotEqual(image.data, bytearray([255, 255] * (image.w * image.h)))
 
     def test_blend_endpoints_and_color_channels(self):
         blend = self.gray_module._blend_pixel
