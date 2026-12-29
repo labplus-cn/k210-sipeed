@@ -50,6 +50,8 @@ while True:
         clear.value(0)
         import lcd,image
         img = image.Image()
+        # Download mode uses a clean black frame, without the normal boot logo.
+        img.clear()
         try:
             from display import Draw_CJK_String, PROMPT_TEXT_COLOR
         except Exception as e:
@@ -57,14 +59,14 @@ while True:
             PROMPT_TEXT_COLOR = (255, 255, 255)
             print('[download mode] Chinese font unavailable:', e)
         if Draw_CJK_String is not None:
-            Draw_CJK_String('进入烧录模式', 80, 90, img, color=PROMPT_TEXT_COLOR, scale=2, outline_width=1)
-            Draw_CJK_String('In download mode.', 80, 125, img, color=PROMPT_TEXT_COLOR, scale=2, outline_width=1)
+            Draw_CJK_String('进入烧录模式', 50, 90, img, color=PROMPT_TEXT_COLOR, scale=2, outline_width=1)
+            Draw_CJK_String('In download mode.', 50, 125, img, color=PROMPT_TEXT_COLOR, scale=2, outline_width=1)
         else:
             for dx in (-1, 0, 1):
                 for dy in (-1, 0, 1):
                     if dx or dy:
-                        img.draw_string(80 + dx, 125 + dy, "In download mode.", color=(0, 0, 0), scale=2)
-            img.draw_string(80, 125, "In download mode.", color=PROMPT_TEXT_COLOR, scale=2)
+                        img.draw_string(50 + dx, 125 + dy, "In download mode.", color=(0, 0, 0), scale=2)
+            img.draw_string(50, 125, "In download mode.", color=PROMPT_TEXT_COLOR, scale=2)
         lcd.init(freq=15000000, invert=1)
         lcd.rotation(2) 
         lcd.display(img) 

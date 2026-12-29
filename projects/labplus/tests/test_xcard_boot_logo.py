@@ -174,8 +174,13 @@ class BootLogoTests(unittest.TestCase):
                 if ms == 50:
                     raise DownloadModeReached()
         shown = []
+        events = []
         clock = DownloadClock()
-        image = SimpleNamespace(Image=lambda: SimpleNamespace(draw_string=lambda *a, **kw: None))
+        def make_image(*args, **kwargs):
+            self.assertEqual(args, ())  # No logo file is loaded in download mode.
+            return SimpleNamespace(clear=lambda: events.append('clear'),
+                                   draw_string=lambda *a, **kw: events.append('text'))
+        image = SimpleNamespace(Image=make_image)
         lcd = SimpleNamespace(init=lambda **kw: None, rotation=lambda _: None,
                               display=shown.append, deinit=lambda: None)
         fm = SimpleNamespace(register=lambda *a, **kw: None,
@@ -185,12 +190,13 @@ class BootLogoTests(unittest.TestCase):
                    'sys': SimpleNamespace(path=[]), 'time': clock, 'utime': clock,
                    'Maix': SimpleNamespace(GPIO=GPIO), 'fpioa_manager': SimpleNamespace(fm=fm),
                    'lcd': lcd, 'image': image,
-                   'display': SimpleNamespace(Draw_CJK_String=lambda *a, **kw: None,
+                   'display': SimpleNamespace(Draw_CJK_String=lambda *a, **kw: events.append(a[0]),
                                               PROMPT_TEXT_COLOR=(255, 204, 0))}
         with patch.dict(sys.modules, modules):
             with self.assertRaises(DownloadModeReached):
                 exec(compile(BOOT_PATH.read_text(encoding='utf-8'), str(BOOT_PATH), 'exec'), {})
         self.assertEqual(len(shown), 1)
+        self.assertEqual(events, ['clear', '进入烧录模式', 'In download mode.'])
 
 
 if __name__ == '__main__':
