@@ -59,7 +59,8 @@ class GrayFont:
         if (width not in (26, 30, 32) or height != width or
                 (bpp, flags, entry_size) != (4, 0, 4)):
             raise ValueError('invalid XGF1 header')
-        if not 1 <= count <= 4096 or offset != 16 + count * 4:
+        if (count < 1 or offset != 16 + count * 4
+                or offset + count * (width * height // 2) > 0x200000):
             raise ValueError('invalid XGF1 index')
         return cls(address, count, offset, width, height)
 

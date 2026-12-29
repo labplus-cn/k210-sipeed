@@ -42,7 +42,7 @@ XCARD_TARGET_MODEL_ADDR = 0xC50000
 XCARD_TARGET_RESOURCE = PROJECT / "k210_model" / "0xc50000_qingjiao3.kmodel"
 XCARD_FONT_ADDR = 0xA50000
 XCARD_LEGACY_FONT = PROJECT / "k210_model" / "0xa50000_Noto_Sans_CJK_SC_Light16.bin"
-XCARD_GRAY_FONT = PROJECT / "font_assets" / "xcard_aa26" / "xcard_aa26.bin"
+XCARD_GRAY_FONT = PROJECT / "font_assets" / "xcard_aa26_5000" / "xcard_aa26_5000.bin"
 XCARD_GRAY_FONT_MANIFEST = XCARD_GRAY_FONT.with_name("build.json")
 XCARD_TARGET_INPUT_SHAPE = (192, 192, 3)
 XCARD_BOOT_LOGO = PROJECT / "spiffs" / "owl_xcard" / "xcard_boot.jpg"
@@ -286,7 +286,7 @@ def validate_xcard_gray_font(font):
     if (magic != b"XGF1" or width not in (26, 30, 32) or height != width or
             (bpp, flags, entry_size) != (4, 0, 4)):
         raise ValueError("Invalid XCard grayscale font header")
-    if not 1 <= count <= 4096 or offset != 16 + count * 4:
+    if count < 1 or offset != 16 + count * 4:
         raise ValueError("Invalid XCard grayscale font index")
     if len(font) != offset + count * (width * height // 2) or len(font) > XCARD_TARGET_MODEL_ADDR - XCARD_FONT_ADDR:
         raise ValueError("XCard grayscale font exceeds its Flash region or has invalid size")

@@ -1,0 +1,17 @@
+{
+  "format": "XGF1",
+  "glyph_count": 4952,
+  "bytes": 1693600,
+  "cell": [
+    26,
+    26
+  ],
+  "bits_per_pixel": 4,
+  "font_size_px": 24,
+  "weight": 500,
+  "common_han_count": 4855,
+  "linked_character_count": 4845,
+  "character_list_sha256": "646ef9ff92d427e5ba47d4c22e9c115d1abaf7627ada5f17675716c2df8aadfb",
+  "source_sha256": "763146584cf0710223441356b4395e279021b0806c196614377a7a0174ae074a",
+  "sha256": "3ddf0144b571004dd2e85da2a66511b90f6dada9b6a429c84ab1286f33dd92e6"
+}

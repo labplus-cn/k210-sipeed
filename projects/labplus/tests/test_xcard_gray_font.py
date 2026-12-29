@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 PROJECT = Path(__file__).resolve().parents[1]
 SOURCE = PROJECT / 'builtin_py/labplus_owl_xcard'
-FONT = PROJECT / 'font_assets/xcard_aa26/xcard_aa26.bin'
+FONT = PROJECT / 'font_assets/xcard_aa26_5000/xcard_aa26_5000.bin'
 ADDRESS = 0xA50000
 
 
@@ -78,6 +78,23 @@ class GrayFontTests(unittest.TestCase):
                     image = Image()
                     font.draw('中文', 0, 0, image, (255, 255, 255), 1, None, 1)
                     self.assertNotEqual(image.data, bytearray([255, 255] * (image.w * image.h)))
+
+    def test_large_font_index_and_flash_boundary(self):
+        font = self.display._gray_font
+        self.assertGreater(font.count, 4096)
+        font.glyph("中")
+        self.assertEqual(len(font.index), font.count * 4)
+        # Last indexed character must be read from its own bitmap.
+        code, = struct.unpack_from('<H', self.binary, 16 + (font.count - 1) * 4)
+        self.assertTrue(any(font.glyph(chr(code))[1]))
+        self.assertLessEqual(ADDRESS + len(self.binary), 0xC50000)
+        damaged = bytearray(self.binary[:16])
+        struct.pack_into('<H', damaged, 8, 65535)
+        struct.pack_into('<I', damaged, 12, 16 + 65535 * 4)
+        with patch.object(self.gray_module.flash, 'read',
+                          side_effect=lambda address, buf: buf.__setitem__(slice(None), damaged)):
+            with self.assertRaisesRegex(ValueError, 'invalid XGF1 index'):
+                self.gray_module.GrayFont.open(ADDRESS)
 
     def test_blend_endpoints_and_color_channels(self):
         blend = self.gray_module._blend_pixel
