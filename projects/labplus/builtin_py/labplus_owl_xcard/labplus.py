@@ -43,10 +43,22 @@ FACE_CONFIRM_FRAMES = 3
 FACE_DATA_USER = 0
 FACE_DATA_BUILTIN = 1
 
-def show_boot_logo(screen):
+def show_text_screen(screen, text, x=4, y=176, frame=None):
+    """在图像上使用统一的白字黑描边显示状态信息。"""
+    if frame is None:
+        frame = image.Image(size=(320, 240))
+    Draw_CJK_String(text, x, y, frame, color=PROMPT_TEXT_COLOR, scale=2,
+                    outline_width=PROMPT_OUTLINE_WIDTH)
+    screen.display(frame)
+
+
+def show_boot_logo(screen, message=None):
     try:
         frame = image.Image('/flash/gansu.jpg', copy_to_fb=True)
         try:
+            if message:
+                Draw_CJK_String(message, 4, 176, frame, color=PROMPT_TEXT_COLOR, scale=2,
+                                outline_width=PROMPT_OUTLINE_WIDTH)
             screen.display(frame)
         finally:
             del frame
@@ -79,6 +91,8 @@ class AICamera(object):
             self.slc_lode_mode_name = ''
             self.flag_slc_mode_save = 0
             self.flag_slc_mode_load = 0
+            self.slc_transaction = None
+            self.slc_transaction_status = 0
             #
             self.flag_color_add = 0
             self.flag_color_recognize = 0
@@ -109,16 +123,12 @@ class AICamera(object):
         self.lcd.init(freq=15000000, invert=1)
         self.lcd.rotation(2)
         if not show_boot_logo(self.lcd):
-            self.lcd.clear(lcd.BLUE)
-            self.lcd.draw_string(lcd.width()//2-100, lcd.height()//2-4,
-                                 "labplus AI Camera XCard", lcd.WHITE, lcd.BLUE)
+            show_text_screen(self.lcd, 'labplus AI Camera XCard', 4, 100)
 
         self.change_camera()
         # Sensor initialization can disturb the LCD contents.
         if not show_boot_logo(self.lcd):
-            self.lcd.clear(lcd.BLUE)
-            self.lcd.draw_string(lcd.width()//2-100, lcd.height()//2-4,
-                                 "labplus AI Camera XCard", lcd.WHITE, lcd.BLUE)
+            show_text_screen(self.lcd, 'labplus AI Camera XCard', 4, 100)
 
         # button
         self.btn_A = button(13,False)
@@ -324,7 +334,26 @@ class AICamera(object):
             # fourth result byte advertises the optional face-source protocol.
             capability = cmd[5]
             self.AI_Uart_CMD(0x01, 0x01, 0xF9,
-                             [capability, int(capability == 2), cmd[6], int(capability == 2)])
+                             [capability, int(capability == 2), cmd[6], int(capability == 2),
+                              int(capability == 2)])
+            return
+        if cmd[2] == 0x01 and cmd[3] == SELF_LEARNING_CLASSIFIER_MODE and cmd[4] == 0x06:
+            transaction = tuple(cmd[5:9])  # workspace, three-byte transaction identifier
+            classifier = getattr(self, 'slc', None)
+            expected = ('/flash/xcard_slc_offline.classifier' if transaction[0] == 1 else
+                        '/flash/xcard_slc_creative.classifier' if transaction[0] == 2 else None)
+            current = getattr(self.k210, 'slc_transaction', None)
+            if (self.k210.mode != SELF_LEARNING_CLASSIFIER_MODE or classifier is None or expected is None
+                    or getattr(classifier, 'storage_path', None) != expected):
+                status = 4
+            elif current == transaction:
+                status = self.k210.slc_transaction_status
+            elif getattr(self.k210, 'slc_transaction_status', 0) == 1:
+                status = 4
+            else:
+                status = 0
+            self.AI_Uart_CMD(0x01, SELF_LEARNING_CLASSIFIER_MODE, 0x06,
+                             [status] + list(transaction))
             return
         if cmd[2] in (0x01, 0x02) and cmd[3] in UNSUPPORTED_MODE_IDS:
             mode = cmd[3]
@@ -571,20 +600,43 @@ class AICamera(object):
                 elif(CMD[3]==SELF_LEARNING_CLASSIFIER_MODE and CMD[4]==0x01):
                     self.k210.mode = SELF_LEARNING_CLASSIFIER_MODE
                     _choice=CMD[7];_class_num=CMD[5];_sample_num=CMD[6]
-                    # Older hosts leave the marker empty and retain the historical threshold.
-                    _threshold = CMD[8] / 10 if CMD[9] == 0xA5 else 6
+                    # The byte remains in the protocol for compatibility. The threshold is fixed.
+                    if CMD[9] == 0xA5 and CMD[8] != 60:
+                        raise ValueError('self learning threshold is fixed at 6')
                     storage_path = self._workspace_path(CMD, 'slc')
                     if storage_path is not None:
                         if not 2 <= _class_num <= 255:
                             raise ValueError('workspace classifier requires 2..255 classes')
                         if _sample_num not in (20, 30, 40):
                             raise ValueError('workspace requires 20, 30 or 40 training images')
-                    self.slc=Self_learning_classifier(sensor=self.sensor, kpu=self.kpu, lcd=self.lcd, class_num=_class_num, sample_num=_sample_num, threshold=_threshold, storage_path=storage_path)
+                    self.slc=Self_learning_classifier(sensor=self.sensor, kpu=self.kpu, lcd=self.lcd, class_num=_class_num, sample_num=_sample_num, threshold=6, storage_path=storage_path)
                 elif(CMD[3]==SELF_LEARNING_CLASSIFIER_MODE and CMD[4]==0x02):
                     if(self.slc!=None):
+                        transaction = tuple(CMD[6:10]) if CMD[5] == 0xD6 else None
+                        if transaction is not None:
+                            workspace = transaction[0]
+                            expected_path = ('/flash/xcard_slc_offline.classifier' if workspace == 1
+                                             else '/flash/xcard_slc_creative.classifier' if workspace == 2
+                                             else None)
+                            if (self.k210.mode != SELF_LEARNING_CLASSIFIER_MODE or expected_path is None
+                                    or self.slc.storage_path != expected_path):
+                                raise ValueError('classifier workspace mismatch')
+                            if getattr(self.k210, 'slc_transaction', None) == transaction:
+                                return
+                            if getattr(self.k210, 'slc_transaction_status', 0) == 1:
+                                raise RuntimeError('classifier training already in progress')
+                            self.k210.slc_transaction = transaction
+                            self.k210.slc_transaction_status = 1
                         if self.k210.flag_slc_mode_load:
+                            if transaction is not None:
+                                self.k210.slc_transaction_status = 3
                             raise RuntimeError('classifier operation pending')
-                        self.slc.start_new_training()
+                        try:
+                            self.slc.start_new_training()
+                        except Exception:
+                            if transaction is not None:
+                                self.k210.slc_transaction_status = 3
+                            raise
                         self.k210.flag_slc_recognize = 0
                 elif(CMD[3]==SELF_LEARNING_CLASSIFIER_MODE and CMD[4]==0x03):
                     if(self.slc!=None):
@@ -688,6 +740,24 @@ class AICamera(object):
                     self.sn_write(sn)
                     self.tf_sn = str(sn)
                     
+    def _train_classifier(self):
+        save_path = None
+        if self.slc.storage_path is None and self.k210.flag_slc_mode_save:
+            save_path = self.k210.slc_mode_name
+        self.k210.flag_slc_mode_save = 0
+        try:
+            self.slc.train()
+            if save_path is not None:
+                self.slc.save_classifier(save_path)
+            elif self.slc.storage_path is not None:
+                if self.k210.slc_transaction is not None:
+                    self.k210.slc_transaction_status = 2
+                self.AI_Uart_CMD(0x01, 0x06, 0x04, [1])
+        except Exception:
+            if self.k210.slc_transaction is not None:
+                self.k210.slc_transaction_status = 3
+            raise
+
     def uart_listen(self):
         num = 0
         while True:
@@ -791,15 +861,7 @@ class AICamera(object):
                     elif(self.slc.flag_add_sample):
                         self.slc.add_sample_img()
                     elif(self.slc.flag_train):
-                        save_path = None
-                        if self.slc.storage_path is None and self.k210.flag_slc_mode_save:
-                            save_path = self.k210.slc_mode_name
-                        self.k210.flag_slc_mode_save = 0
-                        self.slc.train()
-                        if save_path is not None:
-                            self.slc.save_classifier(save_path)
-                        elif self.slc.storage_path is not None:
-                            self.AI_Uart_CMD(0x01, 0x06, 0x04, [1])
+                        self._train_classifier()
                     elif(self.k210.flag_slc_recognize):
                         tmp= self.slc.predict()
                         if(tmp==None):
@@ -836,9 +898,7 @@ class AICamera(object):
                     print(s)
                     print("==222==")
                     try:
-                        lcd.draw_string(0,180, s, lcd.WHITE, lcd.BLUE)
-                        if(len(s)>30):
-                            lcd.draw_string(0,220, s[31:-1], lcd.WHITE, lcd.BLUE)
+                        show_text_screen(self.lcd, s[:76])
                     except Exception as display_error:
                         print("[error display]", display_error)
 
@@ -904,7 +964,7 @@ class AICamera(object):
 
         if current_mode != DEFAULT_MODE:
             try:
-                self.lcd.draw_string(0, 225, 'switcher mode', lcd.WHITE, lcd.BLUE)
+                show_text_screen(self.lcd, 'switcher mode', 4, 200)
             except Exception as e:
                 print("[switcherMode] display", e)
         return True
@@ -958,9 +1018,7 @@ class AICamera(object):
         self.k210.lcd_test = False
         time.sleep(1)
         if not show_boot_logo(self.lcd):
-            self.lcd.clear(lcd.BLUE)
-            self.lcd.draw_string(lcd.width()//2-100, lcd.height()//2-4,
-                                 "labplus AI Camera XCard", lcd.WHITE, lcd.BLUE)
+            show_text_screen(self.lcd, 'labplus AI Camera XCard', 4, 100)
 
     def sensor_test(self):
         self.lcd.display(self.sensor.snapshot())
@@ -1026,13 +1084,7 @@ except Exception as e:
         # console may not be connected when this camera is powered alone.
         lcd.init(freq=15000000, invert=1)
         lcd.rotation(2)
-        if show_boot_logo(lcd):
-            text_color, text_bg = lcd.BLACK, lcd.WHITE
-        else:
-            lcd.clear(lcd.BLUE)
-            text_color, text_bg = lcd.WHITE, lcd.BLUE
-        lcd.draw_string(2, 200, s[:38], text_color, text_bg)
-        if len(s) > 38:
-            lcd.draw_string(2, 220, s[38:76], text_color, text_bg)
+        if not show_boot_logo(lcd, s[:76]):
+            show_text_screen(lcd, s[:76])
     except Exception as display_error:
         print('[boot error display]', display_error)

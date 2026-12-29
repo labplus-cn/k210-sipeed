@@ -6,7 +6,7 @@ try:
 except ImportError:
     # Allows host-side source checks without the K210 display module.
     Draw_CJK_String = None
-    PROMPT_TEXT_COLOR = (255, 204, 0)
+    PROMPT_TEXT_COLOR = (255, 255, 255)
 
 
 class CNN_MNIST:
@@ -61,7 +61,7 @@ class CNN_MNIST:
         hist = gray.get_histogram()
         contrast = hist.get_percentile(0.98).value() - hist.get_percentile(0.02).value()
         result, score = None, 0
-        color, label = (255, 0, 0), '未检测到数字'
+        color, label = (255, 0, 0), '检测中'
         if contrast < self.MIN_CONTRAST:
             self.candidate, self.confirm_count = None, 0
         else:
@@ -70,7 +70,7 @@ class CNN_MNIST:
             digit = scores.index(confidence)
             if confidence < self.MIN_CONFIDENCE:
                 self.candidate, self.confirm_count = None, 0
-                label = '识别不确定'
+                label = '检测中'
             else:
                 if self.candidate == digit:
                     self.confirm_count = min(self.confirm_count + 1, self.CONFIRM_FRAMES)
@@ -81,12 +81,16 @@ class CNN_MNIST:
                     result, score = digit, min(100, int(round(confidence * 100)))
                     color, label = (0, 255, 0), '识别数字：%d（%.1f%%）' % (digit, confidence * 100)
                 else:
-                    label = '确认中 %d/%d' % (self.confirm_count, self.CONFIRM_FRAMES)
+                    label = '检测中'
         img.draw_rectangle(self.ROI, color=color, thickness=2)
         if Draw_CJK_String is None:
+            for dx in (-1, 0, 1):
+                for dy in (-1, 0, 1):
+                    if dx or dy:
+                        img.draw_string(4 + dx, 3 + dy, label, color=(0, 0, 0), scale=2)
             img.draw_string(4, 3, label, color=PROMPT_TEXT_COLOR, scale=2)
         else:
-            Draw_CJK_String(label, 4, 3, img, color=PROMPT_TEXT_COLOR)
+            Draw_CJK_String(label, 4, 3, img, color=PROMPT_TEXT_COLOR, outline_width=1)
         self.lcd.display(img)
         gc.collect()
         return result, score

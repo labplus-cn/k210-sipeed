@@ -16,6 +16,7 @@ FACE_DATA_USER = 0
 FACE_DATA_BUILTIN = 1
 FACE_DATA_SOURCE_VALUES = (FACE_DATA_USER, FACE_DATA_BUILTIN)
 BUILTIN_FACE_RECORD_PATH = '/flash/xcard_face_builtin.txt'
+BUILTIN_FACE_NAMES = ('赵华', '周丽')
 
 # The feature models are shared. The single read-only built-in identity
 # database is kept separately from workspace-specific user records.
@@ -135,7 +136,7 @@ class Face_recognization(object):
                             self.save_data(self.record_ftr)
                             # print("add a face.")
                             # a = img.draw_string(5,15, "Add a face, id={0}".format(tmp_num), color=(0, 255, 0), scale=1)
-                            Draw_CJK_String('添加人脸数据, id={0}'.format(tmp_num), 4, status_y, img, color=PROMPT_TEXT_COLOR)
+                            Draw_CJK_String('添加人脸数据, id={0}'.format(tmp_num), 4, status_y, img, color=PROMPT_TEXT_COLOR, outline_width=1)
                             self.lcd.display(img)
                             time.sleep(3)
                             tmp_num = tmp_num + 1
@@ -199,7 +200,7 @@ class Face_recognization(object):
                         self.record_ftr = feature
                         self.record_ftrs.append(self.record_ftr)
                         registered = True
-                        Draw_CJK_String('已标注', 4, status_y, img, color=PROMPT_TEXT_COLOR)
+                        Draw_CJK_String('已标注', 4, status_y, img, color=PROMPT_TEXT_COLOR, outline_width=1)
                         self.lcd.display(img)
                         time.sleep(3)
                         self.tmp_num = self.tmp_num + 1
@@ -209,11 +210,11 @@ class Face_recognization(object):
                             return
                         break
                 Draw_CJK_String('已标注' if registered else '未标注', 4, status_y, img,
-                                color=PROMPT_TEXT_COLOR)
+                                color=PROMPT_TEXT_COLOR, outline_width=1)
                 break 
         else:
             status_y = Draw_Prompt_Line('按S1键添加人脸数据', 4, 5, img)
-            Draw_CJK_String('检测中', 4, status_y, img, color=PROMPT_TEXT_COLOR)
+            Draw_CJK_String('检测中', 4, status_y, img, color=PROMPT_TEXT_COLOR, outline_width=1)
         a = self.lcd.display(img)
         gc.collect()     
 
@@ -281,17 +282,18 @@ class Face_recognization(object):
                 break 
             # fps = self.clock.fps()
             # print("%2.1f fps" % fps)
-        if result_status == FACE_RESULT_REGISTERED:
-            status_text = '已标注'
+        if self.face_source == FACE_DATA_BUILTIN:
+            if result_status == FACE_RESULT_REGISTERED and face_id < len(BUILTIN_FACE_NAMES):
+                status_text = '%s :%d' % (BUILTIN_FACE_NAMES[face_id], int(round(max_score)))
+            else:
+                status_text = '检测中'
+        elif result_status == FACE_RESULT_REGISTERED:
+            status_text = 'ID:%d :%d' % (face_id, int(round(max_score)))
         elif result_status == FACE_RESULT_UNREGISTERED:
-            status_text = '未标注'
+            status_text = 'X :%d' % int(round(max_score))
         else:
-            status_text = '检测中'
-        status_y = Draw_Prompt_Line(status_text, 4, 5, img)
-        if result_status == FACE_RESULT_REGISTERED:
-            source_name = '内置库' if face_source == FACE_DATA_BUILTIN else '用户库'
-            result_text = '%s ID:%d' % (source_name, face_id)
-            Draw_CJK_String(result_text, 4, status_y, img, color=PROMPT_TEXT_COLOR)
+            status_text = '检测中...'
+        Draw_Prompt_Line(status_text, 4, 5, img)
         a = self.lcd.display(img)
         gc.collect()    
         return result_status, face_id, max_score

@@ -42,6 +42,19 @@ class XCardHostContractTests(unittest.TestCase):
                 break
         self.assertEqual(self.host.state, 'ready', self.host.last_error)
 
+    def test_self_learning_threshold_is_fixed_on_both_ends(self):
+        d = self.driver
+        with self.assertRaises(ValueError):
+            self.host.set_mode(d.SELF_LEARNING, threshold=7.5)
+        for value in (0, 59, 61, 75, 255):
+            packet = [0xaa, 0xbb, 1, 6, 1, 2, 20, 1, value, 0xa5, 0xc7, 2, 0]
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, 'fixed at 6'):
+                self.camera.process_cmd(packet)
+        self.assertEqual(self.created, [])
+        self.host.set_mode(d.SELF_LEARNING, workspace=d.ONLINE)
+        self.wait_ready()
+        self.assertEqual(self.created[-1]['threshold'], 6)
+
     def test_mode_initialization_and_result_frames(self):
         d = self.driver
         for mode, action, payload, expected in (
@@ -80,6 +93,85 @@ class XCardHostContractTests(unittest.TestCase):
         self.assertEqual((self.host.mode, self.camera.k210.mode),
                          (self.driver.CNN_MNIST, self.driver.CNN_MNIST))
         self.assertTrue(self.host.connected)
+
+    def test_identifier_query_during_classifier_training(self):
+        d = self.driver
+        for workspace in (d.ONLINE, d.OFFLINE):
+            for method, key, expected in (('sn_read', 'sn', 'SN-123'),
+                                          ('mac_read', 'mac', '02:12:34:56:78:9A')):
+                for timing in ('before', 'during', 'after'):
+                    with self.subTest(workspace=workspace, method=method, timing=timing):
+                        self.setUp()
+                        self.host.set_mode(d.SELF_LEARNING, workspace=workspace)
+                        self.wait_ready()
+                        starts = []
+                        self.camera.slc.start_new_training = lambda: starts.append(True)
+                        self.camera._sn_read_for_query = lambda: 'SN-123'
+                        self.camera._mac_read_for_query = lambda: '02:12:34:56:78:9A'
+                        self.host.add_class_images()
+                        self.assertEqual(starts, [True])
+                        if timing == 'before':
+                            self.camera.k210.slc_transaction_status = 2
+                            self.camera.AI_Uart_CMD(1, d.SELF_LEARNING, 4, [1])
+                        getattr(self.host, method)()
+                        if timing == 'during':
+                            self.camera.k210.slc_transaction_status = 2
+                            self.camera.AI_Uart_CMD(1, d.SELF_LEARNING, 4, [1])
+                        result = None
+                        for _ in range(10):
+                            result = self.host.poll()
+                            if result is not None:
+                                break
+                        self.assertEqual(result, {key: expected})
+                        if timing == 'after':
+                            self.camera.k210.slc_transaction_status = 2
+                            self.camera.AI_Uart_CMD(1, d.SELF_LEARNING, 4, [1])
+                        for _ in range(10):
+                            if self.host.classifier_saved:
+                                break
+                            self.host.poll()
+                        self.assertIs(self.host.classifier_saved, True)
+                        self.assertEqual((self.host.mode, self.camera.k210.mode),
+                                         (d.SELF_LEARNING, d.SELF_LEARNING))
+                        self.host.recognize()
+
+    def test_classifier_status_retry_failure_and_disconnect(self):
+        d = self.driver
+        self.host.set_mode(d.SELF_LEARNING, workspace=d.ONLINE)
+        self.wait_ready()
+        starts = []
+        self.camera.slc.start_new_training = lambda: starts.append(True)
+        self.host.add_class_images()
+        start = self.host_wire.frames[-1]
+        self.host_wire.write(start)
+        self.assertEqual(starts, [True])
+        self.assertEqual(self.camera.k210.slc_transaction_status, 1)
+
+        def fail_training():
+            raise OSError('save failed')
+        self.camera.slc.train = fail_training
+        with self.assertRaisesRegex(OSError, 'save failed'):
+            self.camera._train_classifier()
+        self.assertEqual(self.camera.k210.slc_transaction_status, 3)
+        for _ in range(20):
+            self.host.poll()
+            if self.host.state == 'error':
+                break
+        self.assertEqual(self.host.state, 'error')
+        self.assertIn('training or save failed', self.host.last_error)
+        self.assertIsNone(self.host.classifier_saved)
+
+        self.setUp()
+        self.host.set_mode(self.driver.SELF_LEARNING, workspace=self.driver.OFFLINE)
+        self.wait_ready()
+        self.camera.slc.start_new_training = lambda: None
+        self.host.add_class_images()
+        self.host_wire.on_write = lambda: self.camera_wire.read()
+        self.host._training_last_reply -= 120001
+        self.host.poll()
+        self.assertEqual(self.host.state, 'error')
+        self.assertIn('save status unknown', self.host.last_error)
+        self.assertIsNone(self.host.classifier_saved)
 
 
 if __name__ == '__main__':

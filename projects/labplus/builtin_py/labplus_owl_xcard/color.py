@@ -8,6 +8,7 @@ from display import Draw_CJK_String, Draw_Prompt_Line, PROMPT_TEXT_COLOR
 # LAB 通道的有效范围。扩大阈值时需要限制在这个范围内。
 LAB_LIMITS = ((0, 100), (-128, 127), (-128, 127))
 DEFAULT_THRESHOLD_MARGIN = (5, 10, 10)
+BUILTIN_COLOR_NAMES = ('蓝色', '绿色')
 
 class Color(object):
     def __init__(self, lcd=None, sensor=None, record_path=None, read_only=False):
@@ -94,7 +95,8 @@ class Color(object):
         rgb=image.lab_to_rgb(mylist)
         #设置识别颜色的区域
         img = img.draw_rectangle(self.roi,image.lab_to_rgb(mylist),2,0)
-        img.draw_string(5, 215, 'R:{0},G:{1},B:{2}'.format(rgb[0],rgb[1],rgb[2]), scale=2, color=PROMPT_TEXT_COLOR)
+        Draw_CJK_String('R:{0},G:{1},B:{2}'.format(rgb[0],rgb[1],rgb[2]), 5, 204, img,
+                        scale=2, color=PROMPT_TEXT_COLOR, outline_width=1)
 
         #统计数据对象
         statistics = color.get_statistics()
@@ -108,7 +110,7 @@ class Color(object):
                 self.index += 1
                 self.threshold_list.append(LAB)
                 self.save_data(LAB)
-                Draw_CJK_String('添加待识别颜色，id：{0}'.format(self.index), 4, status_y, img, color=PROMPT_TEXT_COLOR)
+                Draw_CJK_String('添加待识别颜色，id：{0}'.format(self.index), 4, status_y, img, color=PROMPT_TEXT_COLOR, outline_width=1)
                 # img.draw_string(5,35, 'L_min:{0},L_max:{1},A_min:{2},A_max:{3},B_min:{4},B_max:{5}'.format(LAB[0],LAB[1],LAB[2],LAB[3],LAB[4],LAB[5]), scale=1) 
                 self.lcd.display(img)
                 time.sleep_ms(3000)
@@ -140,8 +142,12 @@ class Color(object):
                         best_pixels = pixels
                         id = i
             del blobs_roi
-        status_y = Draw_Prompt_Line('识别中...', 4, 5, img)
-        Draw_CJK_String('ID：{0}'.format(id), 4, status_y, img, color=PROMPT_TEXT_COLOR)
+        if self.read_only:
+            label = BUILTIN_COLOR_NAMES[id] if id is not None and id < len(BUILTIN_COLOR_NAMES) else '检测中'
+            Draw_Prompt_Line(label, 4, 5, img)
+        else:
+            status_y = Draw_Prompt_Line('识别中...', 4, 5, img)
+            Draw_CJK_String('ID：{0}'.format(id), 4, status_y, img, color=PROMPT_TEXT_COLOR, outline_width=1)
         self.lcd.display(img)
         del img
         del img_roi

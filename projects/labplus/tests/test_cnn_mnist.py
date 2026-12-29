@@ -151,7 +151,7 @@ class CNNTests(unittest.TestCase):
         device.lcd = SimpleNamespace(display=lambda image: None)
         self.assertTrue(host.cnn_mnist_init())
         self.assertEqual(loaded, [0x610000])
-        for _ in range(4):
+        for _ in range(device.cnn_mnist.CONFIRM_FRAMES - 1):
             self.assertEqual(device.cnn_mnist.recognize(), (None, 0))
         digit, score = device.cnn_mnist.recognize()
         device.AI_Uart_CMD(1, 17, 2, [digit, score])

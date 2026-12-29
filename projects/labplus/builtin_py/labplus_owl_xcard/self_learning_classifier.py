@@ -8,6 +8,7 @@ from display import Draw_CJK_String, PROMPT_TEXT_COLOR
 
 class Self_learning_classifier(object):
   WORKSPACE_SLOTS = 16
+  MATCH_THRESHOLD = 6
 
   def __init__(self, kpu=None, lcd=None, sensor=None, class_num=2, sample_num=5, threshold=6, storage_path=None):
     try:
@@ -20,7 +21,9 @@ class Self_learning_classifier(object):
         self.requested_class_num = class_num
         self.requested_sample_num = sample_num
         self.trained = False
-        self.threshold = threshold
+        if type(threshold) not in (int, float) or threshold != self.MATCH_THRESHOLD:
+          raise ValueError('self learning threshold is fixed at 6')
+        self.threshold = self.MATCH_THRESHOLD
         self.sensor = sensor
         self.kpu = kpu
         self.lcd = lcd
@@ -63,7 +66,7 @@ class Self_learning_classifier(object):
   # snapshot every class
   def _show_message(self, text):
     # Draw after capture/inference so the text never enters model input.
-    Draw_CJK_String(text, 4, 4, self.img, color=PROMPT_TEXT_COLOR, scale=2)
+    Draw_CJK_String(text, 4, 4, self.img, color=PROMPT_TEXT_COLOR, scale=2, outline_width=1)
     self.lcd.display(self.img)
 
   def start_new_training(self):
@@ -143,14 +146,14 @@ class Self_learning_classifier(object):
     res_index = None
     min_dist = None
     res_index, min_dist = self.classifier.predict(self.img)
-    if res_index >= 0 and min_dist <= self.threshold :
+    if res_index >= 0 and min_dist <= self.MATCH_THRESHOLD :
         
-      if(min_dist <= self.threshold):
+      if(min_dist <= self.MATCH_THRESHOLD):
         self._show_message('结果{0}'.format(res_index + 1))
         print('识别到id:{0}'.format(res_index))
         return res_index,min_dist
     else:
-        self._show_message('未识别到')
+        self._show_message('检测中')
         return None,None
 
   def save_classifier(self, name="classes.classifier"):

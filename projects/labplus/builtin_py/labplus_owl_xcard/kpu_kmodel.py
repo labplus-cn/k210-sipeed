@@ -1,7 +1,10 @@
 import time
-from display import PROMPT_TEXT_COLOR
+from display import Draw_Prompt_Line
 
 BUILTIN_MODEL_ADDR = 0xC50000
+# 正式模型替换并确认类别顺序后才开启果蔬文案。
+FRUIT_MODEL_IS_PLACEHOLDER = True
+FRUIT_CLASS_LABELS = ('识别到好果蔬', '识别到坏果蔬')
 
 
 class KPU_KMODEL(object):
@@ -35,17 +38,18 @@ class KPU_KMODEL(object):
     def recognize(self):
         img = self.sensor.snapshot()
         values = self.kpu.forward(self.task, img)[:]
-        if not values:
-            return None, None
-        score = max(values)
-        model_id = values.index(score)
-        if score >= 0.7:
-            img.draw_string(5, 5, "id:%s" % model_id,
-                            color=PROMPT_TEXT_COLOR, scale=2)
-            self.lcd.display(img, oft=(30, 20))
-            return model_id, int(round(score, 2) * 100)
+        result, percent = None, None
+        label = '检测中'
+        if values:
+            score = max(values)
+            model_id = values.index(score)
+            if score >= 0.7:
+                result, percent = model_id, int(round(score, 2) * 100)
+                if not FRUIT_MODEL_IS_PLACEHOLDER and model_id < len(FRUIT_CLASS_LABELS):
+                    label = FRUIT_CLASS_LABELS[model_id]
+        Draw_Prompt_Line(label, 4, 5, img)
         self.lcd.display(img, oft=(30, 20))
-        return None, None
+        return result, percent
 
     def __del__(self):
         task = getattr(self, "task", None)

@@ -33,6 +33,21 @@ class BootLogoTests(unittest.TestCase):
         self.assertFalse(env['show_boot_logo'](self.lcd))
         self.assertEqual(calls, ['/flash/gansu.jpg', '/flash/gansu.jpg'])
 
+    def test_status_and_logo_error_use_unified_text_style(self):
+        _, env = load_camera('labplus_owl_xcard')
+        calls = []
+        frame = object()
+        env['image'] = SimpleNamespace(Image=lambda *args, **kwargs: frame)
+        env['Draw_CJK_String'] = lambda *args, **kwargs: calls.append((args, kwargs))
+        env['show_text_screen'](self.lcd, '检测中')
+        self.assertTrue(env['show_boot_logo'](self.lcd, '启动失败'))
+        self.assertEqual(self.displayed, [frame, frame])
+        self.assertEqual([args[0] for args, _ in calls], ['检测中', '启动失败'])
+        for args, kwargs in calls:
+            self.assertIs(args[3], frame)
+            self.assertEqual(kwargs, {'color': (255, 255, 255), 'scale': 2,
+                                      'outline_width': 1})
+
     def test_logo_reaches_sensor_setup_and_uart_listener(self):
         modes = ((3, 'yolo_detect', 'YOLO_DETECT', 2),
                  (5, 'fac', 'Face_recognization', 3),

@@ -18,12 +18,17 @@ def load_camera(board):
              ((isinstance(n.value, ast.Constant) and isinstance(n.value.value, int)) or
               (len(n.targets) == 1 and n.targets[0].id == 'UNSUPPORTED_MODE_IDS' and
                isinstance(n.value, ast.Tuple)))]
-    nodes += [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "show_boot_logo"]
+    nodes += [n for n in tree.body if isinstance(n, ast.FunctionDef) and
+              n.name in ("show_boot_logo", "show_text_screen")]
     nodes += [n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "AICamera"]
     env = {"gc": gc, "time": SimpleNamespace(sleep=lambda _: None, sleep_ms=lambda _: None,
                                                ticks_ms=lambda: 0, ticks_diff=lambda a, b: a - b),
            "sensor": SimpleNamespace(QVGA=1, QQVGA=2, QQQVGA=3, QQQQVGA=4,
                                      RGB565=5, GRAYSCALE=6)}
+    if board == 'labplus_owl_xcard':
+        env.update(image=SimpleNamespace(Image=lambda **kwargs: object()),
+                   Draw_CJK_String=lambda *args, **kwargs: None,
+                   PROMPT_TEXT_COLOR=(255, 255, 255), PROMPT_OUTLINE_WIDTH=1)
     exec(compile(ast.Module(body=nodes, type_ignores=[]), str(path), "exec"), env)
     camera = object.__new__(env["AICamera"])
     camera.k210 = camera.K210()
@@ -31,7 +36,8 @@ def load_camera(board):
     camera.uart = SimpleNamespace(write=lambda data: camera.responses.append(bytes(data)))
     camera.responses = []
     camera._uart_read_pending = lambda: None
-    camera.lcd = SimpleNamespace(draw_string=lambda *a: None, WHITE=1, BLUE=2)
+    camera.lcd = SimpleNamespace(draw_string=lambda *a: None, display=lambda frame: None,
+                                 WHITE=1, BLUE=2)
     camera.sensor = object()
     camera._pixformat = env['sensor'].RGB565
     camera.kpu = object()

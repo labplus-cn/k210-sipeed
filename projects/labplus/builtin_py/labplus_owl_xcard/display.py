@@ -37,10 +37,31 @@ class Font(object):
 # 加载字体
 font_noto_sans = Font(font_address=0xa50000)
 
-# 统一的高对比提示文字颜色（RGB888：琥珀黄，#FFCC00）。
-PROMPT_TEXT_COLOR = (255, 204, 0)
+# 提示文字使用白色和黑色描边。
+PROMPT_TEXT_COLOR = (255, 255, 255)
+PROMPT_OUTLINE_COLOR = (0, 0, 0)
+PROMPT_OUTLINE_WIDTH = 1
 
-def Draw_CJK_String(s, x, y, img, color=(255, 255, 255), scale=2, max_width=None):
+
+def _draw_glyph_runs(data, x, y, height, scale, img, color, radius, right, bottom):
+    """按字形横向连续像素绘制，描边和文字共用相同的裁剪范围。"""
+    width, stride = ustruct.unpack('HH', data[:4])
+    for row in range(height):
+        start = -1
+        for col in range(width + 1):
+            filled = col < width and (data[4 + row * stride + (col >> 3)] & (0x80 >> (col & 7)))
+            if filled and start < 0:
+                start = col
+            elif not filled and start >= 0:
+                left = max(0, x + start * scale - radius)
+                top = max(0, y + row * scale - radius)
+                end_x = min(right, x + col * scale + radius)
+                end_y = min(bottom, y + (row + 1) * scale + radius)
+                if end_x > left and end_y > top:
+                    img.draw_rectangle((left, top, end_x - left, end_y - top), color=color, fill=True)
+                start = -1
+
+def Draw_CJK_String(s, x, y, img, color=(255, 255, 255), scale=2, max_width=None, outline_width=0):
     """Draw_CJK_String 在img上显示unicode字符串,支持CJK字符集
     
     Parameters
@@ -59,6 +80,8 @@ def Draw_CJK_String(s, x, y, img, color=(255, 255, 255), scale=2, max_width=None
         字号缩放倍数，只支持 1、2、3，默认为 2
     max_width : int, optional
         单行最大宽度（像素）；默认从 x 绘制到图像右边界，超出后自动换行
+    outline_width : int, optional
+        黑色描边宽度，单位像素，支持 0、1、2；默认 0。
     
     Returns
     -------
@@ -75,6 +98,8 @@ def Draw_CJK_String(s, x, y, img, color=(255, 255, 255), scale=2, max_width=None
     """
     if type(scale) is not int or scale not in (1, 2, 3):
         raise ValueError('scale must be 1, 2 or 3')
+    if type(outline_width) is not int or outline_width not in (0, 1, 2):
+        raise ValueError('outline_width must be 0, 1 or 2')
     font = font_noto_sans
     if font is None:
         raise Exception('font load failed')
@@ -90,6 +115,7 @@ def Draw_CJK_String(s, x, y, img, color=(255, 255, 255), scale=2, max_width=None
         line_limit = image_width
     line_height = max(font.Y_height, font.height) * scale
     glyph_height = font.height * scale
+    glyphs = [] if outline_width else None
     last = None
     # 从s中取字符
     for c in s:
@@ -130,33 +156,42 @@ def Draw_CJK_String(s, x, y, img, color=(255, 255, 255), scale=2, max_width=None
             x = anchor
             y = next_y
     
-        for h in range(0, font.height):
-            w = 0
-            i = 0
-            while w < width:
-                mask = data[4 + h * bytes_per_line + i]
-                if (width - w) >= 8:
-                    n = 8
-                else:
-                    n = width - w
-                for p in range(0, n):
-                    if (mask & 0x80) != 0:
-                        cx = x + (w + p) * scale
-                        cy = y + h * scale
-                        for dy in range(scale):
-                            for dx in range(scale):
-                                px, py = cx + dx, cy + dy
-                                if (0 <= px < line_limit and px < image_width
-                                        and 0 <= py < image_height):
-                                    img.set_pixel(px, py, color)
-                    mask = mask << 1
-                w = w + 8
-                i = i + 1
+        if glyphs is not None:
+            glyphs.append((data, x, y))
+        else:
+            for h in range(0, font.height):
+                w = 0
+                i = 0
+                while w < width:
+                    mask = data[4 + h * bytes_per_line + i]
+                    if (width - w) >= 8:
+                        n = 8
+                    else:
+                        n = width - w
+                    for p in range(0, n):
+                        if (mask & 0x80) != 0:
+                            cx = x + (w + p) * scale
+                            cy = y + h * scale
+                            for dy in range(scale):
+                                for dx in range(scale):
+                                    px, py = cx + dx, cy + dy
+                                    if (0 <= px < line_limit and px < image_width
+                                            and 0 <= py < image_height):
+                                        img.set_pixel(px, py, color)
+                        mask = mask << 1
+                    w = w + 8
+                    i = i + 1
         x += advance
         str_width += advance
+    if glyphs is not None:
+        # 先绘制整段黑边，再绘制字面，避免相邻字形的描边覆盖白字。
+        for ink, radius in ((PROMPT_OUTLINE_COLOR, outline_width), (color, 0)):
+            for data, gx, gy in glyphs:
+                _draw_glyph_runs(data, gx, gy, font.height, scale, img, ink, radius, line_limit, image_height)
     return (max(0, str_width - scale), (x - scale, y))
 
 def Draw_Prompt_Line(s, x, y, img):
     """Draw a 2x prompt and return a safe y position for the next line."""
-    _, (_, last_y) = Draw_CJK_String(s, x, y, img, color=PROMPT_TEXT_COLOR, scale=2)
+    _, (_, last_y) = Draw_CJK_String(s, x, y, img, color=PROMPT_TEXT_COLOR, scale=2,
+                                     outline_width=PROMPT_OUTLINE_WIDTH)
     return last_y + max(font_noto_sans.Y_height, font_noto_sans.height) * 2 + 4

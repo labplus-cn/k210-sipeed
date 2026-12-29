@@ -76,7 +76,7 @@ class WorkspaceTests(unittest.TestCase):
             self.assertEqual(messages.pop(), '结果{}'.format(index + 1))
         obj.classifier.predict = lambda image: (-1, 8)
         self.assertEqual(obj.predict(), (None, None))
-        self.assertEqual(messages.pop(), '未识别到')
+        self.assertEqual(messages.pop(), '检测中')
 
     def test_face_builtin_and_user_files_remain_separate(self):
         source = PROJECT / 'builtin_py' / 'labplus_owl_xcard' / 'face_recognization.py'
@@ -705,6 +705,19 @@ class WorkspaceTests(unittest.TestCase):
         self.assertFalse(obj.trained)
         self.assertEqual(obj.predict(), (None, None))
         self.assertEqual(calls, ['train', 'predict'])
+        obj.__del__()
+
+    def test_prediction_uses_fixed_distance_boundary(self):
+        cls = classifier_class(set())
+        obj = object.__new__(cls)
+        obj.model, obj.storage_path = 'model', None
+        obj.trained, obj.threshold = True, 100
+        obj.sensor = SimpleNamespace(snapshot=lambda: object())
+        obj._show_message = lambda text: None
+        obj.kpu = SimpleNamespace(deinit=lambda model: None)
+        for distance, expected in ((5.9, (1, 5.9)), (6, (1, 6)), (6.1, (None, None))):
+            obj.classifier = SimpleNamespace(predict=lambda image, d=distance: (1, d))
+            self.assertEqual(obj.predict(), expected)
         obj.__del__()
 
     def test_training_saves_selected_workspace_and_releases_resources(self):
