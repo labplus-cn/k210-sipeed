@@ -30,9 +30,9 @@ def _blend_pixel(pixel, alpha, table):
 
 
 class GrayFont:
-    height = 26
-    width = 26
-    Y_height = 26
+    height = 24
+    width = 24
+    Y_height = 24
 
     def __init__(self, address, count, data_offset, width, height):
         self.width = width
@@ -56,7 +56,7 @@ class GrayFont:
         magic, width, height, bpp, flags, count, entry_size, offset = ustruct.unpack('<4sBBBBHHI', header)
         if magic != b'XGF1':
             return None
-        if (width not in (26, 30, 32) or height != width or
+        if (width not in (24, 26, 30, 32) or height != width or
                 (bpp, flags, entry_size) != (4, 0, 4)):
             raise ValueError('invalid XGF1 header')
         if (count < 1 or offset != 16 + count * 4

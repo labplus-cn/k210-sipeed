@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 PROJECT = Path(__file__).resolve().parents[1]
 SOURCE = PROJECT / 'builtin_py/labplus_owl_xcard'
-FONT = PROJECT / 'font_assets/xcard_aa26_5000/xcard_aa26_5000.bin'
+FONT = PROJECT / 'font_assets/xcard_aa24_5000/xcard_aa24_5000.bin'
 ADDRESS = 0xA50000
 
 
@@ -55,16 +55,17 @@ class GrayFontTests(unittest.TestCase):
         self.assertIsNotNone(font)
         for char in '切换模式中赵华0A%':
             advance, data = font.glyph(char)
-            self.assertTrue(1 <= advance <= 26)
-            self.assertEqual(len(data), 338)
+            self.assertTrue(1 <= advance <= 24)
+            self.assertEqual(len(data), 288)
         self.assertEqual(font.glyph('\U0001f642'), font.glyph('?'))
 
-    def test_26px_default_and_larger_font_compatibility(self):
-        self.assertEqual((self.display._gray_font.width, self.display._gray_font.height), (26, 26))
-        self.assertEqual(self.display._gray_font.glyph_bytes, 338)
-        for size in (30, 32):
+    def test_24px_default_and_larger_font_compatibility(self):
+        self.assertEqual((self.display._gray_font.width, self.display._gray_font.height), (24, 24))
+        self.assertEqual(self.display._gray_font.glyph_bytes, 288)
+        for size in (26, 30, 32):
             with self.subTest(size=size):
-                older = (PROJECT / ('font_assets/xcard_aa%d/xcard_aa%d.bin' % (size, size))).read_bytes()
+                older_path = ('font_assets/xcard_aa26_5000/xcard_aa26_5000.bin' if size == 26 else ('font_assets/xcard_aa%d/xcard_aa%d.bin' % (size, size)))
+                older = (PROJECT / older_path).read_bytes()
                 flash = ModuleType('old_flash')
                 def read(address, buf):
                     start = address - ADDRESS
