@@ -96,7 +96,7 @@ class Color(object):
         #设置识别颜色的区域
         img = img.draw_rectangle(self.roi,image.lab_to_rgb(mylist),2,0)
         Draw_CJK_String('R:{0},G:{1},B:{2}'.format(rgb[0],rgb[1],rgb[2]), 5, 204, img,
-                        scale=2, color=PROMPT_TEXT_COLOR, outline_width=1)
+                        scale=1, color=PROMPT_TEXT_COLOR, outline_width=1)
 
         #统计数据对象
         statistics = color.get_statistics()

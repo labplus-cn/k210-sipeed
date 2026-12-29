@@ -59,8 +59,8 @@ while True:
             PROMPT_TEXT_COLOR = (255, 255, 255)
             print('[download mode] Chinese font unavailable:', e)
         if Draw_CJK_String is not None:
-            Draw_CJK_String('进入烧录模式', 50, 90, img, color=PROMPT_TEXT_COLOR, scale=2, outline_width=1)
-            Draw_CJK_String('In download mode.', 50, 125, img, color=PROMPT_TEXT_COLOR, scale=2, outline_width=1)
+            Draw_CJK_String('进入烧录模式', 50, 90, img, color=PROMPT_TEXT_COLOR, scale=1, outline_width=1)
+            Draw_CJK_String('In download mode.', 50, 125, img, color=PROMPT_TEXT_COLOR, scale=1, outline_width=1)
         else:
             for dx in (-1, 0, 1):
                 for dy in (-1, 0, 1):

@@ -45,13 +45,112 @@ class PromptTests(unittest.TestCase):
             face_encode=lambda _: state['feature'], face_compare=lambda a, b: 94 if a == b else 30,
             deinit=lambda _: None)
         for source, feature, faces, expected in (
-                (0, 'a', [face], 'ID:0 :94'), (0, 'z', [face], 'X :30'),
-                (0, 'a', [], '检测中...'), (1, 'a', [face], '赵华 :94'),
-                (1, 'b', [face], '周丽 :94'), (1, 'z', [face], '检测中'), (1, 'a', [], '检测中')):
+                (0, 'a', [face], 'ID:0 相似度：94.0%'), (0, 'z', [face], '未标注 相似度：30.0%'),
+                (0, 'a', [], '检测中...'), (1, 'a', [face], '赵华 相似度：94.0%'),
+                (1, 'b', [face], '周丽 相似度：94.0%'), (1, 'z', [face], '检测中'), (1, 'a', [], '检测中')):
             obj.face_source, state['feature'], state['faces'] = source, feature, faces
             obj.clock = SimpleNamespace(tick=lambda: None)
             obj.face_recognize()
             self.assertEqual(messages[-1], expected)
+        obj.face_source, state['feature'], state['faces'] = 0, 'a', [face]
+        obj.kpu.face_compare = lambda a, b: 94.56
+        self.assertEqual(obj.face_recognize(), (2, 0, 94))
+        self.assertEqual(messages[-1], 'ID:0 相似度：94.0%')
+        for score, expected, transmitted in ((-5.0, '未标注 相似度：0.0%', 0),
+                                             (0.0, '未标注 相似度：0.0%', 0),
+                                             (100.0, 'ID:0 相似度：100.0%', 100),
+                                             (105.0, 'ID:0 相似度：100.0%', 100)):
+            obj.kpu.face_compare = lambda a, b, score=score: score
+            result = obj.face_recognize()
+            self.assertEqual(result[2], transmitted)
+            self.assertEqual(messages[-1], expected)
+        obj.kpu.face_compare = lambda a, b: 94.56
+        seen = []
+        def confirm(status, face_id, score, source=None):
+            seen.append((status, face_id, score, source))
+            return (status, face_id, score) if len(seen) == 3 else None
+        for _ in range(2):
+            self.assertIsNone(obj.face_recognize(confirm))
+            self.assertEqual(messages[-1], '检测中')
+        self.assertEqual(obj.face_recognize(confirm), (2, 0, 94))
+        self.assertEqual(messages[-1], 'ID:0 相似度：94.0%')
+        self.assertEqual(seen, [(2, 0, 94, 0)] * 3)
+        # Serialize the exact score shown on the camera and decode it through
+        # both host drivers, using the real three-frame confirmation callback.
+        from test_mode_initialization import load_camera
+        from test_mode_protocol_end_to_end import pair
+        from test_xcard_face_interface import DRIVER, load_module
+        camera, camera_env = load_camera('labplus_owl_xcard')
+        camera_env['FACE_RESULT_REGISTERED'] = 2
+        for _ in range(2):
+            self.assertIsNone(obj.face_recognize(camera._stable_face_result))
+            self.assertEqual(messages[-1], '检测中')
+        status, face_id, score = obj.face_recognize(camera._stable_face_result)
+        camera.AI_Uart_CMD(1, 5, 3, [status, face_id, score, 0])
+        packet = camera.responses[-1]
+        protocol = load_module('ai_camera_protocol', DRIVER / 'ai_camera_protocol.py')
+        with patch.dict(sys.modules, {'ai_camera_protocol': protocol}):
+            driver = load_module('score_xcard_driver', DRIVER / 'ai_camera.py')
+        host = object.__new__(driver.AICamera)
+        host.mode = driver.FACE_RECOGNIZE
+        xcard_score = host._decode_result(packet)['score']
+        esp_host, _, _, _, _ = pair('labplus_owl_xcard')
+        path = (PROJECT.parents[2] / 'labplus_mpython_esp32s3/port/file_system/'
+                'labplus_Ledong_v2/xcard_camera.py')
+        tree = ast.parse(path.read_text(encoding='utf-8'))
+        node = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'XCardCamera')
+        base = SimpleNamespace(SmartCamera=type(esp_host), Pin=SimpleNamespace(P15=15, P16=16))
+        host_env = {'_base': base, 'ONLINE': 2, 'FACE_NO_FACE': 0,
+                    'FACE_UNREGISTERED': 1, 'FACE_REGISTERED': 2,
+                    'FACE_DATA_USER': 0, 'FACE_DATA_BUILTIN': 1}
+        exec(compile(ast.Module(body=[node], type_ignores=[]), str(path), 'exec'), host_env)
+        esp_host.__class__ = host_env['XCardCamera']
+        esp_host.mode = 5
+        esp_host.fcr = SimpleNamespace(status=None, id=None, max_score=None, lock=False)
+        esp_host._apply_uart_packet(packet)
+        self.assertTrue(messages[-1].endswith('%.1f%%' % (xcard_score * 100)))
+        self.assertTrue(messages[-1].endswith('%.1f%%' % (esp_host.fcr.max_score * 100)))
+
+        # Exercise the real listener through changing states. The score is
+        # converted for display only after the original threshold comparison.
+        class StopListener(BaseException):
+            pass
+        camera_env.update(FACE_RESULT_NO_FACE=0, FACE_RESULT_UNREGISTERED=1)
+        camera.k210.mode = 5
+        camera.k210.flag_fac_recognize = 1
+        camera.k210.face_candidate = None
+        camera.k210.face_candidate_count = 0
+        camera.k210.face_candidate_source = None
+        camera.fac = obj
+        obj.flag_add = 0
+        for feature, visible, raw_score, expected_status, expected_id, expected_score in (
+                ('a', True, 80.1, 2, 0, .80),
+                ('a', True, 80.0, 1, None, .80),
+                ('a', False, 94.0, 0, None, None),
+                ('b', True, 94.7, 2, 1, .94)):
+            state['feature'], state['faces'] = feature, [face] if visible else []
+            obj.record_ftrs = ['a', 'b']
+            obj.kpu.face_compare = lambda a, b, raw_score=raw_score: raw_score if a == b else 30
+            camera.responses.clear()
+            calls = [0]
+            def step():
+                calls[0] += 1
+                if calls[0] > 3:
+                    raise StopListener()
+                self.assertEqual(len(camera.responses), 0)
+            camera.uart_handle = step
+            with self.assertRaises(StopListener):
+                camera.uart_listen()
+            self.assertEqual(len(camera.responses), 1)
+            packet = camera.responses[0]
+            decoded = host._decode_result(packet)
+            esp_host._apply_uart_packet(packet)
+            self.assertEqual((decoded['status'], decoded['id'], decoded['score']),
+                             (expected_status, expected_id, expected_score))
+            self.assertEqual((esp_host.fcr.status, esp_host.fcr.id, esp_host.fcr.max_score),
+                             (expected_status, expected_id, expected_score))
+            if expected_score is not None:
+                self.assertTrue(messages[-1].endswith('%.1f%%' % (expected_score * 100)))
         obj.__del__()
 
     def test_color_builtin_and_user_text(self):
@@ -137,7 +236,41 @@ class PromptTests(unittest.TestCase):
             self.assertEqual(obj.recognize(), (None, 0))
             self.assertEqual(messages[-1], '检测中')
         self.assertEqual(obj.recognize(), (1, 100))
-        self.assertEqual(messages[-1], '识别数字：1（100.0%）')
+        self.assertEqual(messages[-1], '识别数字：1 概率：100.0%')
+        scores[0] = [0.002] * 10
+        scores[0][1] = 0.982
+        self.assertEqual(obj.recognize(), (1, 98))
+        self.assertEqual(messages[-1], '识别数字：1 概率：98.0%')
+        scores[0][1] = 0.987
+        digit, score = obj.recognize()
+        self.assertEqual((digit, score), (1, 99))
+        self.assertEqual(messages[-1], '识别数字：1 概率：99.0%')
+        from test_mode_initialization import load_camera
+        from test_mode_protocol_end_to_end import pair
+        from test_xcard_face_interface import DRIVER, load_module
+        camera, _ = load_camera('labplus_owl_xcard')
+        camera.AI_Uart_CMD(1, 17, 2, [digit, score])
+        packet = camera.responses[-1]
+        protocol = load_module('ai_camera_protocol', DRIVER / 'ai_camera_protocol.py')
+        with patch.dict(sys.modules, {'ai_camera_protocol': protocol}):
+            driver = load_module('digit_xcard_driver', DRIVER / 'ai_camera.py')
+        host = object.__new__(driver.AICamera)
+        host.mode = driver.CNN_MNIST
+        self.assertTrue(messages[-1].endswith('%.1f%%' % (host._decode_result(packet)['score'] * 100)))
+        esp_host, _, _, _, _ = pair('labplus_owl_xcard')
+        path = (PROJECT.parents[2] / 'labplus_mpython_esp32s3/port/file_system/'
+                'labplus_Ledong_v2/xcard_camera.py')
+        tree = ast.parse(path.read_text(encoding='utf-8'))
+        node = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'XCardCamera')
+        base = SimpleNamespace(SmartCamera=type(esp_host), Pin=SimpleNamespace(P15=15, P16=16))
+        host_env = {'_base': base, 'ONLINE': 2, 'FACE_DATA_USER': 0}
+        exec(compile(ast.Module(body=[node], type_ignores=[]), str(path), 'exec'), host_env)
+        esp_host.__class__ = host_env['XCardCamera']
+        esp_host.mode = 17
+        esp_host.cnn_mnist = SimpleNamespace(id=None, max_score=0, lock=False)
+        esp_host._apply_uart_packet(packet)
+        self.assertEqual(esp_host.cnn_mnist.id, digit)
+        self.assertTrue(messages[-1].endswith('%.1f%%' % (esp_host.cnn_mnist.max_score * 100)))
 
     def test_font_contains_feedback_characters(self):
         font = (PROJECT / 'k210_model/0xa50000_Noto_Sans_CJK_SC_Light16.bin').read_bytes()
@@ -150,7 +283,7 @@ class PromptTests(unittest.TestCase):
         display = importlib.util.module_from_spec(spec)
         with patch.dict(sys.modules, {'flash': flash, 'ustruct': struct}):
             spec.loader.exec_module(display)
-        for char in '赵华周丽蓝色绿色检测中识别到好果蔬坏':
+        for char in '赵华周丽蓝色绿色检测中识别到好果蔬坏未标注相似度概率：%':
             self.assertIsNotNone(display.font_noto_sans.GetCharacterData(char), char)
 
 

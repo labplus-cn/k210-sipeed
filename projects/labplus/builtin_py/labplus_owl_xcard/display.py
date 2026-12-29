@@ -35,7 +35,13 @@ class Font(object):
         return buffer
 
 # 加载字体
-font_noto_sans = Font(font_address=0xa50000)
+_font_magic = bytearray(4)
+flash.read(0xa50000, _font_magic)
+_gray_font = None
+if _font_magic == b'XGF1':
+    from gray_font import GrayFont
+    _gray_font = GrayFont.open(0xa50000)
+font_noto_sans = _gray_font if _gray_font is not None else Font(font_address=0xa50000)
 
 # 提示文字使用白色和黑色描边。
 PROMPT_TEXT_COLOR = (255, 255, 255)
@@ -61,7 +67,7 @@ def _draw_glyph_runs(data, x, y, height, scale, img, color, radius, right, botto
                     img.draw_rectangle((left, top, end_x - left, end_y - top), color=color, fill=True)
                 start = -1
 
-def Draw_CJK_String(s, x, y, img, color=(255, 255, 255), scale=2, max_width=None, outline_width=0):
+def _draw_legacy_cjk(s, x, y, img, color=(255, 255, 255), scale=2, max_width=None, outline_width=0):
     """Draw_CJK_String 在img上显示unicode字符串,支持CJK字符集
     
     Parameters
@@ -190,8 +196,24 @@ def Draw_CJK_String(s, x, y, img, color=(255, 255, 255), scale=2, max_width=None
                 _draw_glyph_runs(data, gx, gy, font.height, scale, img, ink, radius, line_limit, image_height)
     return (max(0, str_width - scale), (x - scale, y))
 
+def Draw_CJK_String(s, x, y, img, color=(255, 255, 255), scale=1, max_width=None, outline_width=0):
+    """Draw text at 1x of the 32px font, with optional black outline."""
+    if type(scale) is not int or scale not in (1, 2, 3):
+        raise ValueError('scale must be 1, 2 or 3')
+    if type(outline_width) is not int or outline_width not in (0, 1, 2):
+        raise ValueError('outline_width must be 0, 1 or 2')
+    if max_width is not None and (type(max_width) is not int or max_width <= 0):
+        raise ValueError('max_width must be a positive integer')
+    if _gray_font is not None:
+        return _gray_font.draw(s, x, y, img, color, scale, max_width, outline_width)
+    # Custom legacy model images still contain the original 16px font.
+    return _draw_legacy_cjk(s, x, y, img, color, 2 if scale == 1 else scale,
+                            max_width, outline_width)
+
+
+
 def Draw_Prompt_Line(s, x, y, img):
-    """Draw a 2x prompt and return a safe y position for the next line."""
-    _, (_, last_y) = Draw_CJK_String(s, x, y, img, color=PROMPT_TEXT_COLOR, scale=2,
+    """Draw a prompt and return a safe y position for the next line."""
+    _, (_, last_y) = Draw_CJK_String(s, x, y, img, color=PROMPT_TEXT_COLOR, scale=1,
                                      outline_width=PROMPT_OUTLINE_WIDTH)
-    return last_y + max(font_noto_sans.Y_height, font_noto_sans.height) * 2 + 4
+    return last_y + (32 if _gray_font is not None else max(font_noto_sans.Y_height, font_noto_sans.height) * 2) + 4

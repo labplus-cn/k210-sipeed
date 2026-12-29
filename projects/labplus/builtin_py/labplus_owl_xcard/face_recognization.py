@@ -218,7 +218,7 @@ class Face_recognization(object):
         a = self.lcd.display(img)
         gc.collect()     
 
-    def face_recognize(self):
+    def face_recognize(self, confirm=None):
         img = self.sensor.snapshot()
         self.clock.tick()
         code = self.kpu.run_yolo2(self.task_fd, img)
@@ -282,15 +282,27 @@ class Face_recognization(object):
                 break 
             # fps = self.clock.fps()
             # print("%2.1f fps" % fps)
+        # Keep the match decision based on the original score. The displayed
+        # and transmitted value share the same bounded integer percentage.
+        if max_score is not None:
+            max_score = max(0, min(100, int(max_score)))
+        if confirm is not None:
+            stable = confirm(result_status, face_id, max_score, source=self.result_source)
+            if stable is None:
+                Draw_Prompt_Line('检测中', 4, 5, img)
+                self.lcd.display(img)
+                gc.collect()
+                return None
+            result_status, face_id, max_score = stable
         if self.face_source == FACE_DATA_BUILTIN:
             if result_status == FACE_RESULT_REGISTERED and face_id < len(BUILTIN_FACE_NAMES):
-                status_text = '%s :%d' % (BUILTIN_FACE_NAMES[face_id], int(round(max_score)))
+                status_text = '%s 相似度：%.1f%%' % (BUILTIN_FACE_NAMES[face_id], max_score)
             else:
                 status_text = '检测中'
         elif result_status == FACE_RESULT_REGISTERED:
-            status_text = 'ID:%d :%d' % (face_id, int(round(max_score)))
+            status_text = 'ID:%d 相似度：%.1f%%' % (face_id, max_score)
         elif result_status == FACE_RESULT_UNREGISTERED:
-            status_text = 'X :%d' % int(round(max_score))
+            status_text = '未标注 相似度：%.1f%%' % max_score
         else:
             status_text = '检测中...'
         Draw_Prompt_Line(status_text, 4, 5, img)

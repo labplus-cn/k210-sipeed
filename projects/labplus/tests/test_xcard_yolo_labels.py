@@ -27,6 +27,9 @@ class YoloDisplayTests(unittest.TestCase):
         self.assertEqual(obj.recognize(), (14, 90, 2))
         self.assertEqual(boxes, [(1, 2, 3, 4), (5, 6, 7, 8)])
         self.assertEqual(frames, [image])
+        for value, expected in ((-0.1, 0), (0.29, 29), (1.2, 100)):
+            targets[0].value = lambda value=value: value
+            self.assertEqual(obj.recognize()[1], expected)
         targets.clear()
         self.assertEqual(obj.recognize(), (None, None, None))
         obj.__del__()

@@ -31,7 +31,8 @@ class YOLO_DETECT(object):
             for i in code:
                 img.draw_rectangle(i.rect(), color=(0,255,0), thickness=2)
             self.lcd.display(img)
-            return code[0].classid(),int(round(code[0].value(),2)*100),code[0].objnum()
+            score = max(0, min(100, int(round(code[0].value() * 100))))
+            return code[0].classid(),score,code[0].objnum()
             # return code[0].classid(),int(round(code[0].value(),2)*100)
         else:
             a = self.lcd.display(img)

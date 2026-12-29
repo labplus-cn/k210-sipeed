@@ -1,0 +1,117 @@
+"""Host checks for the XCard grayscale renderer and Flash placement."""
+import importlib.util
+from pathlib import Path
+import struct
+import sys
+from types import ModuleType
+import unittest
+from unittest.mock import patch
+
+PROJECT = Path(__file__).resolve().parents[1]
+SOURCE = PROJECT / 'builtin_py/labplus_owl_xcard'
+FONT = PROJECT / 'font_assets/xcard_aa32/xcard_aa32.bin'
+ADDRESS = 0xA50000
+
+
+def load(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class Image:
+    def __init__(self, width=160, height=100):
+        self.w, self.h = width, height
+        self.data = bytearray([0xFF, 0xFF] * (width * height))
+
+    def width(self): return self.w
+    def height(self): return self.h
+    def to_bytes(self): return self.data
+
+
+class GrayFontTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.binary = FONT.read_bytes()
+        flash = ModuleType('flash')
+
+        def read(address, buf):
+            start = address - ADDRESS
+            if start < 0 or start + len(buf) > len(cls.binary):
+                raise OSError('out of font')
+            buf[:] = cls.binary[start:start + len(buf)]
+
+        flash.read = read
+        with patch.dict(sys.modules, {'flash': flash, 'ustruct': struct}):
+            cls.gray_module = load('gray_font', SOURCE / 'gray_font.py')
+            with patch.dict(sys.modules, {'gray_font': cls.gray_module}):
+                cls.display = load('gray_display', SOURCE / 'display.py')
+        # Retain the fake flash for lazy index and glyph reads.
+        cls.gray_module.flash = flash
+
+    def test_font_dispatch_and_lookup(self):
+        font = self.display._gray_font
+        self.assertIsNotNone(font)
+        for char in '切换模式中赵华0A%':
+            advance, data = font.glyph(char)
+            self.assertTrue(1 <= advance <= 32)
+            self.assertEqual(len(data), 512)
+        self.assertEqual(font.glyph('\U0001f642'), font.glyph('?'))
+
+    def test_blend_endpoints_and_color_channels(self):
+        blend = self.gray_module._blend_pixel
+        table = self.gray_module._blend_table((255, 0, 0))
+        red = (31 << 3)
+        for pixel in (0, 0xffff, 0x1234, 0x8a51):
+            self.assertEqual(blend(pixel, 0, table), pixel)
+            self.assertEqual(blend(pixel, 15, table), red)
+        mid = blend(0, 8, table)
+        self.assertGreater((mid >> 3) & 31, 0)
+        self.assertEqual(mid & 0xff07, 0)
+
+    def test_render_wrap_outline_and_cache(self):
+        img = Image()
+        result = self.display.Draw_CJK_String('检测中 A9', 2, 2, img,
+                                              max_width=95, outline_width=1)
+        self.assertGreater(result[1][1], 2)
+        self.assertTrue(any(v not in (0, 255) for v in img.data))
+        self.assertNotEqual(img.data, bytearray([255, 255] * (img.w * img.h)))
+        self.assertEqual(img.data[-2:], b'\xff\xff')
+        before = len(self.display._gray_font.cache)
+        self.display.Draw_CJK_String('检测中 A9', 2, 2, Image(),
+                                     max_width=95, outline_width=1)
+        self.assertEqual(len(self.display._gray_font.cache), before)
+        self.assertLessEqual(before, 2)
+
+    def test_rgb565_required_and_scale_checked(self):
+        img = Image()
+        img.data = bytearray(img.w * img.h)
+        with self.assertRaisesRegex(ValueError, 'RGB565'):
+            self.display.Draw_CJK_String('A', 0, 0, img)
+        for scale in (0, 4, True, 1.5):
+            with self.assertRaises(ValueError):
+                self.display.Draw_CJK_String('A', 0, 0, Image(), scale=scale)
+
+    def test_pack_region_and_checksum(self):
+        pack = load('gray_font_pack', PROJECT / 'pack_firmware.py')
+        import tempfile
+        pack.validate_xcard_gray_font(self.binary)
+        damaged = bytearray(self.binary)
+        damaged[-1] ^= 1
+        with self.assertRaisesRegex(ValueError, 'checksum'):
+            pack.validate_xcard_gray_font(damaged)
+        source = PROJECT / 'k210_model/labplus_owl_2024_models_0x300000.bin'
+        with tempfile.TemporaryDirectory() as tmp:
+            result = pack.prepare_xcard_models(source, Path(tmp) / 'models.bin')
+            with result.open('rb') as f:
+                f.seek(pack.XCARD_FONT_ADDR - pack.MODEL_ADDR)
+                self.assertEqual(f.read(len(self.binary)), self.binary)
+                f.seek(pack.XCARD_TARGET_MODEL_ADDR - pack.MODEL_ADDR)
+                target = pack.XCARD_TARGET_RESOURCE.read_bytes()
+                self.assertEqual(f.read(len(target)), target)
+            pack.validate_xcard_digit_model(result)
+
+
+if __name__ == '__main__':
+    unittest.main()

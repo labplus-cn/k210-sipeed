@@ -40,6 +40,10 @@ XCARD_DIGIT_RESOURCE = PROJECT / "k210_model" / "uint8_mnist_cnn_model.kmodel"
 XCARD_DIGIT_SHA256 = "923e1c8464a8043468a483e071465c31480fe424660b999ebcbd6d73e492a291"
 XCARD_TARGET_MODEL_ADDR = 0xC50000
 XCARD_TARGET_RESOURCE = PROJECT / "k210_model" / "0xc50000_qingjiao3.kmodel"
+XCARD_FONT_ADDR = 0xA50000
+XCARD_LEGACY_FONT = PROJECT / "k210_model" / "0xa50000_Noto_Sans_CJK_SC_Light16.bin"
+XCARD_GRAY_FONT = PROJECT / "font_assets" / "xcard_aa32" / "xcard_aa32.bin"
+XCARD_GRAY_FONT_MANIFEST = XCARD_GRAY_FONT.with_name("build.json")
 XCARD_TARGET_INPUT_SHAPE = (192, 192, 3)
 XCARD_BOOT_LOGO = PROJECT / "spiffs" / "owl_xcard" / "xcard_boot.jpg"
 XCARD_FACE_DATABASE = PROJECT / "spiffs" / "owl_xcard" / "xcard_face_builtin.txt"
@@ -273,12 +277,39 @@ def validate_xcard_target_model(source):
             raise ValueError("XCard model image does not contain the expected target placeholder at 0xC50000")
 
 
+def validate_xcard_gray_font(font):
+    """Validate the XGF1 resource and its reserved Flash range."""
+    if len(font) < 16:
+        raise ValueError("XCard grayscale font header is truncated")
+    magic, width, height, bpp, flags, count, entry_size, offset = struct.unpack_from(
+        "<4sBBBBHHI", font)
+    if (magic, width, height, bpp, flags, entry_size) != (b"XGF1", 32, 32, 4, 0, 4):
+        raise ValueError("Invalid XCard grayscale font header")
+    if not 1 <= count <= 4096 or offset != 16 + count * 4:
+        raise ValueError("Invalid XCard grayscale font index")
+    if len(font) != offset + count * 512 or len(font) > XCARD_TARGET_MODEL_ADDR - XCARD_FONT_ADDR:
+        raise ValueError("XCard grayscale font exceeds its Flash region or has invalid size")
+    previous = -1
+    for i in range(count):
+        code, advance, reserved = struct.unpack_from("<HBB", font, 16 + 4 * i)
+        if code <= previous or not 1 <= advance <= 32 or reserved:
+            raise ValueError("Invalid XCard grayscale font entry")
+        previous = code
+    manifest = json.loads(XCARD_GRAY_FONT_MANIFEST.read_text(encoding="utf-8"))
+    if hashlib.sha256(font).hexdigest() != manifest["sha256"]:
+        raise ValueError("XCard grayscale font checksum mismatch")
+
+
+
 def prepare_xcard_models(source, destination):
-    """Replace the old digit model and unused font with the XCard CNN."""
+    """Install the XCard CNN and grayscale font into their reserved regions."""
     offset = XCARD_SONGTI_ADDR - MODEL_ADDR
     font = SONGTI_RESOURCE.read_bytes()
     if len(font) != XCARD_SONGTI_SIZE:
         raise ValueError("Unexpected Songti font size; cannot prepare XCard model image")
+    gray_font = XCARD_GRAY_FONT.read_bytes()
+    validate_xcard_gray_font(gray_font)
+    legacy_font = XCARD_LEGACY_FONT.read_bytes()
     target_model = XCARD_TARGET_RESOURCE.read_bytes()
     validate_xcard_target_resource(target_model)
     digit_model = XCARD_DIGIT_RESOURCE.read_bytes()
@@ -289,6 +320,12 @@ def prepare_xcard_models(source, destination):
         original.seek(offset)
         if original.read(XCARD_SONGTI_SIZE) != font:
             raise ValueError("XCard default model image does not contain the expected Songti font")
+        original.seek(XCARD_FONT_ADDR - MODEL_ADDR)
+        if original.read(len(legacy_font)) != legacy_font:
+            raise ValueError("XCard default model image does not contain the expected legacy font")
+        gap = XCARD_TARGET_MODEL_ADDR - XCARD_FONT_ADDR - len(legacy_font)
+        if gap < 0 or original.read(gap) != b"\xff" * gap:
+            raise ValueError("XCard font region overlaps existing data")
         original.seek(XCARD_TARGET_MODEL_ADDR - MODEL_ADDR)
         if original.read(len(target_model)) != target_model:
             raise ValueError("XCard default model image does not contain the built-in target model")
@@ -299,6 +336,9 @@ def prepare_xcard_models(source, destination):
         staged.write(b"\xff" * XCARD_SONGTI_SIZE)
         staged.seek(XCARD_DIGIT_MODEL_ADDR - MODEL_ADDR)
         staged.write(digit_model)
+        staged.seek(XCARD_FONT_ADDR - MODEL_ADDR)
+        staged.write(gray_font)
+        staged.write(b"\xff" * max(0, len(legacy_font) - len(gray_font)))
     validate_xcard_digit_model(destination)
     return destination
 

@@ -47,7 +47,7 @@ def show_text_screen(screen, text, x=4, y=176, frame=None):
     """在图像上使用统一的白字黑描边显示状态信息。"""
     if frame is None:
         frame = image.Image(size=(320, 240))
-    Draw_CJK_String(text, x, y, frame, color=PROMPT_TEXT_COLOR, scale=2,
+    Draw_CJK_String(text, x, y, frame, color=PROMPT_TEXT_COLOR, scale=1,
                     outline_width=PROMPT_OUTLINE_WIDTH)
     screen.display(frame)
 
@@ -57,7 +57,7 @@ def show_boot_logo(screen, message=None):
         frame = image.Image('/flash/gansu.jpg', copy_to_fb=True)
         try:
             if message:
-                Draw_CJK_String(message, 4, 176, frame, color=PROMPT_TEXT_COLOR, scale=2,
+                Draw_CJK_String(message, 4, 176, frame, color=PROMPT_TEXT_COLOR, scale=1,
                                 outline_width=PROMPT_OUTLINE_WIDTH)
             screen.display(frame)
         finally:
@@ -826,9 +826,7 @@ class AICamera(object):
                     if(self.k210.flag_fac_recognize):
                         time.sleep_ms(10)
                         try:
-                            raw = self.fac.face_recognize()
-                            stable = self._stable_face_result(
-                                *raw, source=getattr(self.fac, 'result_source', None))
+                            stable = self.fac.face_recognize(self._stable_face_result)
                         except Exception:
                             self.k210.face_candidate = None
                             self.k210.face_candidate_count = 0
@@ -964,7 +962,7 @@ class AICamera(object):
 
         if current_mode != DEFAULT_MODE:
             try:
-                show_text_screen(self.lcd, 'switcher mode', 4, 200)
+                show_text_screen(self.lcd, '切换模式中', 4, 200)
             except Exception as e:
                 print("[switcherMode] display", e)
         return True

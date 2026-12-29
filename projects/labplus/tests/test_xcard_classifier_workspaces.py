@@ -183,6 +183,12 @@ class WorkspaceTests(unittest.TestCase):
         self.assertIsNone(camera._stable_face_result(0, None, None))
         self.assertIsNone(camera._stable_face_result(0, None, None))
         self.assertEqual(camera._stable_face_result(0, None, None), (0, None, None))
+        self.assertIsNone(camera._stable_face_result(2, 0, 91, source=0))
+        self.assertIsNone(camera._stable_face_result(2, 0, 92, source=0))
+        self.assertIsNone(camera._stable_face_result(2, 0, 93, source=1))
+        self.assertIsNone(camera._stable_face_result(2, 0, 94, source=1))
+        self.assertEqual(camera._stable_face_result(2, 0, 95, source=1), (2, 0, 95))
+        self.assertEqual(camera.k210.face_candidate_source, 1)
 
     def test_workspace_rejects_unsupported_training_photo_count(self):
         camera, env = load_camera('labplus_owl_xcard')

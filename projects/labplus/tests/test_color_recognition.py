@@ -16,9 +16,11 @@ def make_color(board):
     tree = ast.parse(path.read_text(encoding="utf-8"))
     nodes = [node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == "Color"]
     env = {"LAB_LIMITS": ((0, 100), (-128, 127), (-128, 127)),
-           "gc": gc, "Draw_CJK_String": lambda *args, **kwargs: None}
+           "gc": gc, "Draw_CJK_String": lambda *args, **kwargs: None,
+           "Draw_Prompt_Line": lambda *args, **kwargs: 0, "PROMPT_TEXT_COLOR": (255, 255, 255)}
     exec(compile(ast.Module(body=nodes, type_ignores=[]), str(path), "exec"), env)
     color = object.__new__(env["Color"])
+    color.read_only = False
     color.threshold_margin = (5, 10, 10)
     color.roi = [135, 95, 60, 60]
     return color

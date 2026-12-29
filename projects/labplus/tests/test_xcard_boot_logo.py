@@ -45,7 +45,7 @@ class BootLogoTests(unittest.TestCase):
         self.assertEqual([args[0] for args, _ in calls], ['检测中', '启动失败'])
         for args, kwargs in calls:
             self.assertIs(args[3], frame)
-            self.assertEqual(kwargs, {'color': (255, 255, 255), 'scale': 2,
+            self.assertEqual(kwargs, {'color': (255, 255, 255), 'scale': 1,
                                       'outline_width': 1})
 
     def test_logo_reaches_sensor_setup_and_uart_listener(self):

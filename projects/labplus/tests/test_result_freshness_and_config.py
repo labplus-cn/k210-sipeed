@@ -118,9 +118,17 @@ class ResultFreshnessAndConfigTests(unittest.TestCase):
                 device_env = camera.uart_handle.__func__.__globals__
                 captured = []
                 device_env['Self_learning_classifier'] = lambda **kw: captured.append(kw) or SimpleNamespace()
-                host._self_learning_classifier_init(3, 15, 11.5, 1)
-                self.assertEqual(uart.frames[-1][5:10], bytes((3, 15, 1, 115, 0xA5)))
-                self.assertEqual(captured[-1]['threshold'], 11.5)
+                if board == 'labplus_owl_xcard':
+                    # XCard fixes the distance at 6; reject other wire values.
+                    host._self_learning_classifier_init(3, 15, 11.5, 1)
+                    self.assertEqual(captured, [])
+                    host._self_learning_classifier_init(3, 15, 6, 1)
+                    self.assertEqual(uart.frames[-1][5:10], bytes((3, 15, 1, 60, 0xA5)))
+                    self.assertEqual(captured[-1]['threshold'], 6)
+                else:
+                    host._self_learning_classifier_init(3, 15, 11.5, 1)
+                    self.assertEqual(uart.frames[-1][5:10], bytes((3, 15, 1, 115, 0xA5)))
+                    self.assertEqual(captured[-1]['threshold'], 11.5)
                 # A legacy host leaves unused bytes zero.
                 camera._uart_rx.extend(bytes((0xAA, 0xBB, 1, 6, 1, 3, 15, 1, 0, 0, 0, 0, 0, (0xAA+0xBB+1+6+1+3+15+1)&255)))
                 camera.uart_handle()
@@ -152,6 +160,12 @@ class ResultFreshnessAndConfigTests(unittest.TestCase):
                 model.lcd = SimpleNamespace(display=lambda image: None)
                 model.classifier = SimpleNamespace(predict=lambda image: (2, 4.3))
                 model.trained = True
+                if board == "labplus_owl_xcard":
+                    model.classifier = SimpleNamespace(predict=lambda image: (2, 6.1))
+                    self.assertEqual(model.predict(), (None, None))
+                    model.classifier = SimpleNamespace(predict=lambda image: (2, 6))
+                    self.assertEqual(model.predict(), (2, 6))
+                    continue
                 model.threshold = 4.2
                 self.assertEqual(model.predict(), (None, None))
                 model.threshold = 4.3

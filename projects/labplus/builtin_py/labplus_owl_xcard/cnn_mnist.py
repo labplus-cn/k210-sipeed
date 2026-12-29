@@ -78,8 +78,8 @@ class CNN_MNIST:
                     self.candidate, self.confirm_count = digit, 1
                 color = (255, 255, 0)
                 if self.confirm_count >= self.CONFIRM_FRAMES:
-                    result, score = digit, min(100, int(round(confidence * 100)))
-                    color, label = (0, 255, 0), '识别数字：%d（%.1f%%）' % (digit, confidence * 100)
+                    result, score = digit, max(0, min(100, int(round(confidence * 100))))
+                    color, label = (0, 255, 0), '识别数字：%d 概率：%.1f%%' % (digit, score)
                 else:
                     label = '检测中'
         img.draw_rectangle(self.ROI, color=color, thickness=2)

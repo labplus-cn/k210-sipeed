@@ -66,7 +66,7 @@ class Self_learning_classifier(object):
   # snapshot every class
   def _show_message(self, text):
     # Draw after capture/inference so the text never enters model input.
-    Draw_CJK_String(text, 4, 4, self.img, color=PROMPT_TEXT_COLOR, scale=2, outline_width=1)
+    Draw_CJK_String(text, 4, 4, self.img, color=PROMPT_TEXT_COLOR, scale=1, outline_width=1)
     self.lcd.display(self.img)
 
   def start_new_training(self):
