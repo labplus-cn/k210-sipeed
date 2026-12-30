@@ -5,6 +5,8 @@ import gc
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
+import weakref
+from unittest.mock import patch
 
 
 PROJECT = Path(__file__).resolve().parents[1]
@@ -78,9 +80,55 @@ class ColorRecognitionTests(unittest.TestCase):
                                     disirq=lambda: calls.append(("disirq",)))
         color._color_irq_registered = True
         color.__del__()
-        self.assertEqual(calls, [("irq", {"handler": None}), ("disirq",)])
+        self.assertEqual(calls, [("disirq",), ("irq", {"handler": None}), ("disirq",)])
         color.__del__()
-        self.assertEqual(len(calls), 2)
+        self.assertEqual(len(calls), 3)
+
+    def test_xcard_callback_lifetime(self):
+        cls = type(make_color("labplus_owl_xcard"))
+        env = cls.__init__.__globals__
+        env["DEFAULT_THRESHOLD_MARGIN"] = (4, 8, 8)
+        callbacks = []
+        class FakeKey:
+            def irq(self, handler=None, **kwargs):
+                if handler is not None:
+                    callbacks.append(weakref.ref(handler))
+            def disirq(self):
+                pass
+        key = FakeKey()
+        env["GPIO"] = type("FakeGPIO", (), {"GPIOHS0": 0, "PULL_UP": 1, "IRQ_FALLING": 2,
+                                          "__new__": lambda cls, *args: key})
+        env["fm"] = SimpleNamespace(fpioa=SimpleNamespace(GPIOHS0=0), register=lambda *a, **kw: None)
+        env["time"] = SimpleNamespace(sleep=lambda _: None)
+        with patch.object(cls, "change_camera"), patch.object(cls, "init_data"), patch.object(cls, "load_data"):
+            color = cls()
+        gc.collect()
+        self.assertIsNotNone(callbacks[0]())
+        color.__del__()
+        gc.collect()
+        self.assertIsNone(callbacks[0]())
+
+    def test_xcard_samples_clean_roi_and_separates_distinct_colors(self):
+        color = make_color("labplus_owl_xcard")
+        color.roi = [145, 105, 40, 40]
+        color.threshold_margin = (4, 8, 8)
+        color.threshold_list = [(40, 42, 36, 38, -79, -77), (58, 60, -54, -52, 26, 28)]
+        color.read_only = False
+        color.lcd = SimpleNamespace(display=lambda _: None)
+        for sample, expected in [((41, 37, -78), 0), ((59, -53, 27), 1), ((70, 0, 0), None)]:
+            with self.subTest(sample=sample):
+                drawn = [False]
+                def copy(**kwargs):
+                    self.assertEqual(kwargs['roi'], color.roi)
+                    self.assertFalse(drawn[0])
+                    def blobs(thresholds):
+                        t = thresholds[0]
+                        matches = all(t[i * 2] <= sample[i] <= t[i * 2 + 1] for i in range(3))
+                        return [SimpleNamespace(pixels=lambda: 1600)] if matches else []
+                    return SimpleNamespace(find_blobs=blobs)
+                frame = SimpleNamespace(copy=copy, draw_rectangle=lambda *args: drawn.__setitem__(0, True))
+                color.sensor = SimpleNamespace(snapshot=lambda: frame)
+                self.assertEqual(color.recognize(), expected)
 
     def test_xcard_default_margin(self):
         path = PROJECT / "builtin_py" / "labplus_owl_xcard" / "color.py"

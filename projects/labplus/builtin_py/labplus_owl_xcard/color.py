@@ -40,7 +40,8 @@ class Color(object):
         self._color_button_last_ms = None
         self._color_feedback_id = None
         self._color_feedback_started = 0
-        self.key.irq(handler=self._color_button_irq, trigger=GPIO.IRQ_FALLING)
+        self._color_irq_callback = self._color_button_irq
+        self.key.irq(handler=self._color_irq_callback, trigger=GPIO.IRQ_FALLING)
         self._color_irq_registered = True
 
     def set_threshold_margin(self, l=4, a=8, b=8):
@@ -96,8 +97,10 @@ class Color(object):
         key = getattr(self, 'key', None)
         if key is not None and getattr(self, '_color_irq_registered', False):
             self._color_irq_registered = False
+            key.disirq()
             key.irq(handler=None)
             key.disirq()
+            self._color_irq_callback = None
 
     def add_color(self,num=3):
         if self.read_only:
@@ -133,9 +136,9 @@ class Color(object):
         status_y = Draw_Prompt_Line('按S1键录入中心框颜色', 4, 5, img)
         # Draw_CJK_String('', 5, 20, img, color=(0, 128, 0))
         if pressed:
+            self.save_data(LAB)
             self.index += 1
             self.threshold_list.append(LAB)
-            self.save_data(LAB)
             self._color_feedback_id = self.index
             self._color_feedback_started = time.ticks_ms()
             if self.index >= num-1:
@@ -154,8 +157,8 @@ class Color(object):
 
     def recognize(self):
         img=self.sensor.snapshot()
-        img.draw_rectangle(self.roi,(0,255,0),2,0)
         img_roi = img.copy(roi=self.roi)
+        img.draw_rectangle(self.roi,(0,255,0),2,0)
         id = None
         best_pixels = 0
         for i in range(len(self.threshold_list)):
