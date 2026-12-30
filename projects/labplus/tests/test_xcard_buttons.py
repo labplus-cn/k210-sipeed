@@ -12,6 +12,28 @@ PROJECT = Path(__file__).resolve().parents[1]
 
 
 class ButtonTests(unittest.TestCase):
+    def test_classifier_irq_cleanup_rejects_queued_presses(self):
+        cls = classifier_class(set())
+        obj = object.__new__(cls)
+        events = []
+        def key(name):
+            return SimpleNamespace(disirq=lambda: events.append((name, 'disable')),
+                                   irq=lambda **kw: events.append((name, 'clear', kw['handler'])))
+        obj.key, obj.key_b = key('S1'), key('S2')
+        obj._class_irq_registered = obj._sample_irq_registered = True
+        obj._class_irq_callback = obj._class_button_irq
+        obj._sample_irq_callback = obj._sample_button_irq
+        late_class, late_sample = obj._class_irq_callback, obj._sample_irq_callback
+        obj.flag_add_class = obj.flag_add_sample = 1
+        obj._class_press_seq = obj._sample_press_seq = 0
+        obj.classifier = obj.model = None
+        obj.__del__()
+        late_class(None)
+        late_sample(None)
+        self.assertEqual((obj._class_press_seq, obj._sample_press_seq), (0, 0))
+        self.assertEqual(events, [('S1', 'disable'), ('S1', 'clear', None), ('S1', 'disable'),
+                                  ('S2', 'disable'), ('S2', 'clear', None), ('S2', 'disable')])
+
     def test_classifier_press_during_capture_and_stage_gating(self):
         cls = classifier_class(set())
         obj = object.__new__(cls)
@@ -103,6 +125,38 @@ class ButtonTests(unittest.TestCase):
         a.__del__()
         b.__del__()
         cls.__del__ = lambda self: None
+
+    def test_factory_switch_releases_color_before_rebinding(self):
+        camera, _ = load_camera('labplus_owl_xcard')
+        events = []
+        class Color:
+            def __del__(self):
+                if not getattr(self, 'released', False):
+                    self.released = True
+                    events.append('color_irq_released')
+        camera.color = Color()
+        camera.k210.mode = 7
+        camera.btn_A = SimpleNamespace(rebind=lambda: events.append('S1_rebound'))
+        camera.btn_B = SimpleNamespace(rebind=lambda: events.append('S2_rebound'))
+        camera.sd_test = lambda: False
+        camera.switcherMode(99)
+        camera.process_cmd([0xaa, 0xbb, 1, 1, 99, 1] + [0] * 8)
+        self.assertEqual(events[:3], ['color_irq_released', 'S1_rebound', 'S2_rebound'])
+        self.assertEqual(camera.k210.mode, 99)
+
+    def test_color_irq_release_error_blocks_next_mode(self):
+        camera, _ = load_camera('labplus_owl_xcard')
+        class Color:
+            def __del__(self):
+                if not getattr(self, 'failed', False):
+                    self.failed = True
+                    raise RuntimeError('IRQ cleanup failed')
+        camera.color = Color()
+        camera.k210.mode = 7
+        with self.assertRaisesRegex(RuntimeError, 'mode resource release failed'):
+            camera.switcherMode(99)
+        self.assertTrue(camera._mode_release_failed)
+        self.assertEqual(camera.k210.mode, 7)
 
 
 if __name__ == '__main__':

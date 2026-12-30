@@ -13,6 +13,20 @@ spec.loader.exec_module(pack)
 
 
 class BootFilesystemPackagingTests(unittest.TestCase):
+    def test_color_database_validation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'colors.txt'
+            path.write_text('(37, 43, 25, 40, -29, -7)\n(59, 76, -36, 13, 23, 40)\n', encoding='utf-8')
+            self.assertEqual(pack.read_xcard_color_database(path),
+                             [(37, 43, 25, 40, -29, -7), (59, 76, -36, 13, 23, 40)])
+            for invalid in ('', '(1, 2, 3, 4, 5, 6)\n',
+                            '(1, 2, 3, 4, 5, 6)\n(90, 110, 0, 1, 0, 1)\n',
+                            '(1, 2, 3, 4, 5, 6)\n(1, 2, 4, 3, 0, 1)\n',
+                            '(1, 2, 3, 4, 5, 6)\nprint(1)\n'):
+                path.write_text(invalid, encoding='utf-8')
+                with self.assertRaises(ValueError):
+                    pack.read_xcard_color_database(path)
+
     def test_face_database_validation(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / 'faces.txt'
@@ -48,6 +62,22 @@ class BootFilesystemPackagingTests(unittest.TestCase):
             self.assertEqual(pack.read_xcard_face_database(dest / pack.XCARD_FACE_DATABASE.name),
                              pack.read_xcard_face_database(pack.XCARD_FACE_DATABASE))
             self.assertFalse((source / pack.XCARD_FACE_DATABASE.name).exists())
+            self.assertEqual(pack.read_xcard_color_database(dest / pack.XCARD_COLOR_DATABASE.name),
+                             pack.read_xcard_color_database(pack.XCARD_COLOR_DATABASE))
+            self.assertEqual(pack.read_xcard_color_database(dest / pack.XCARD_COLOR_DATABASE.name),
+                             [(37, 43, 25, 40, -29, -7), (59, 76, -36, 13, 23, 40)])
+            self.assertFalse((source / pack.XCARD_COLOR_DATABASE.name).exists())
+
+    def test_conflicting_color_file_is_preserved(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / 'source'
+            source.mkdir()
+            original = source / pack.XCARD_COLOR_DATABASE.name
+            original.write_text('existing data', encoding='utf-8')
+            with self.assertRaisesRegex(ValueError, 'color database'):
+                pack.stage_xcard_default_filesystem(source, root / 'out')
+            self.assertEqual(original.read_text(encoding='utf-8'), 'existing data')
 
     def test_missing_or_conflicting_logo_is_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -90,7 +120,8 @@ class BootFilesystemPackagingTests(unittest.TestCase):
                  patch.object(pack, 'validate_xcard_target_model'), patch.object(pack, 'generate_spiffs', generate), \
                  patch.object(pack, 'write_kfpkg', write):
                 pack.pack(args)
-                self.assertEqual(observed[-1], {'gansu.jpg', pack.XCARD_FACE_DATABASE.name})
+                self.assertEqual(observed[-1], {'gansu.jpg', pack.XCARD_FACE_DATABASE.name,
+                                                pack.XCARD_COLOR_DATABASE.name})
                 args.fs_dir = custom
                 pack.pack(args)
                 self.assertEqual(observed[-1], {'custom.txt'})

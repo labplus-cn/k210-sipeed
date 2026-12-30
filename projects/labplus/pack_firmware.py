@@ -47,6 +47,7 @@ XCARD_GRAY_FONT_MANIFEST = XCARD_GRAY_FONT.with_name("build.json")
 XCARD_TARGET_INPUT_SHAPE = (192, 192, 3)
 XCARD_BOOT_LOGO = PROJECT / "spiffs" / "owl_xcard" / "xcard_boot.jpg"
 XCARD_FACE_DATABASE = PROJECT / "spiffs" / "owl_xcard" / "xcard_face_builtin.txt"
+XCARD_COLOR_DATABASE = PROJECT / "spiffs" / "owl_xcard" / "xcard_color_offline.txt"
 XCARD_UNUSED_FILES = (
     "logo.jpg", "logo320.jpg", "startup.jpg", "white240.jpg", "white320.jpg",
     *(f"dog/dog{i}.jpg" for i in range(1, 5)),
@@ -171,8 +172,33 @@ def validate_xcard_face_database(path):
     return len(records), len(records[0])
 
 
+def read_xcard_color_database(path):
+    try:
+        lines = path.read_text(encoding="utf-8-sig").splitlines()
+    except (OSError, UnicodeError) as error:
+        raise ValueError(f"Cannot read XCard built-in color database: {path}") from error
+    records = []
+    for number, line in enumerate(lines, 1):
+        if not line.strip():
+            continue
+        try:
+            values = ast.literal_eval(line.strip())
+        except (SyntaxError, ValueError) as error:
+            raise ValueError(f"Invalid XCard color record at line {number}") from error
+        if (not isinstance(values, (tuple, list)) or len(values) != 6
+                or any(type(value) is not int for value in values)):
+            raise ValueError(f"Invalid XCard color record at line {number}")
+        for i, (low, high) in enumerate(((0, 100), (-128, 127), (-128, 127))):
+            if not low <= values[2 * i] <= values[2 * i + 1] <= high:
+                raise ValueError(f"Invalid XCard LAB range at line {number}")
+        records.append(tuple(values))
+    if len(records) != 2:
+        raise ValueError("XCard built-in color database must contain two records")
+    return records
+
+
 def stage_xcard_default_filesystem(source, destination):
-    """Add XCard's boot logo and built-in face database to default resources."""
+    """Add XCard's boot logo and built-in data to default resources."""
     if not source.is_dir():
         raise ValueError(f"SPIFFS source directory not found: {source}")
     if not XCARD_BOOT_LOGO.is_file() or not XCARD_BOOT_LOGO.stat().st_size:
@@ -182,6 +208,9 @@ def stage_xcard_default_filesystem(source, destination):
     face_records = read_xcard_face_database(XCARD_FACE_DATABASE)
     if (source / XCARD_FACE_DATABASE.name).exists():
         raise ValueError("SPIFFS source conflicts with XCard built-in face database")
+    color_records = read_xcard_color_database(XCARD_COLOR_DATABASE)
+    if (source / XCARD_COLOR_DATABASE.name).exists():
+        raise ValueError("SPIFFS source conflicts with XCard built-in color database")
     shutil.copytree(source, destination)
     for name in XCARD_UNUSED_FILES:
         path = destination / name
@@ -192,6 +221,8 @@ def stage_xcard_default_filesystem(source, destination):
     # Write a BOM-free ASCII file in the format consumed by the K210 loader.
     (destination / XCARD_FACE_DATABASE.name).write_text(
         "".join(f"bytearray({feature!r})\n" for feature in face_records), encoding="ascii")
+    (destination / XCARD_COLOR_DATABASE.name).write_text(
+        "".join(f"{record!r}\n" for record in color_records), encoding="ascii")
     return destination
 
 

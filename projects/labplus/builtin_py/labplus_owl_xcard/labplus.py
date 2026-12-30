@@ -937,7 +937,7 @@ class AICamera(object):
                     release()
             except Exception as e:
                 print("[switcherMode] release", name, e)
-                if name in ("cnn_mnist", "yolo_detect", "face_detect", "fac", "slc", "kpu_model"):
+                if name in ("cnn_mnist", "yolo_detect", "face_detect", "fac", "slc", "color", "kpu_model"):
                     failed = True
         if failed:
             self._mode_release_failed = True
