@@ -7,7 +7,7 @@ from display import Draw_CJK_String, Draw_Prompt_Line, PROMPT_TEXT_COLOR
 
 # LAB 通道的有效范围。扩大阈值时需要限制在这个范围内。
 LAB_LIMITS = ((0, 100), (-128, 127), (-128, 127))
-DEFAULT_THRESHOLD_MARGIN = (5, 10, 10)
+DEFAULT_THRESHOLD_MARGIN = (4, 8, 8)
 BUILTIN_COLOR_NAMES = ('蓝色', '绿色')
 
 class Color(object):
@@ -35,7 +35,7 @@ class Color(object):
         self.index = -1
         self.flag_add = 0
 
-    def set_threshold_margin(self, l=5, a=10, b=10):
+    def set_threshold_margin(self, l=4, a=8, b=8):
         """设置识别时 LAB 阈值的扩展范围，校准文件中的原值不会改变。"""
         margin = (l, a, b)
         if any(not isinstance(value, int) or value < 0 for value in margin):

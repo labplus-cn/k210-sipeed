@@ -27,6 +27,20 @@ def make_color(board):
 
 
 class ColorRecognitionTests(unittest.TestCase):
+    def test_xcard_default_margin(self):
+        path = PROJECT / "builtin_py" / "labplus_owl_xcard" / "color.py"
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        defaults = [ast.literal_eval(node.value) for node in tree.body
+                    if isinstance(node, ast.Assign)
+                    and any(isinstance(target, ast.Name) and target.id == "DEFAULT_THRESHOLD_MARGIN"
+                            for target in node.targets)]
+        self.assertEqual(defaults, [(4, 8, 8)])
+        color = make_color("labplus_owl_xcard")
+        color.set_threshold_margin()
+        self.assertEqual(color.threshold_margin, defaults[0])
+        self.assertEqual(color._expanded_threshold((20, 40, -30, -10, 50, 60)),
+                         (16, 44, -38, -2, 42, 68))
+
     def test_expand_bounds_and_clamp(self):
         for board in BOARDS:
             with self.subTest(board=board):
