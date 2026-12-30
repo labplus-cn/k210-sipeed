@@ -45,9 +45,9 @@ class PromptTests(unittest.TestCase):
             face_encode=lambda _: state['feature'], face_compare=lambda a, b: 94 if a == b else 30,
             deinit=lambda _: None)
         for source, feature, faces, expected in (
-                (0, 'a', [face], 'ID:0 相似度：94.0%'), (0, 'z', [face], '未标注 相似度：30.0%'),
-                (0, 'a', [], '检测中...'), (1, 'a', [face], '赵华 相似度：94.0%'),
-                (1, 'b', [face], '周丽 相似度：94.0%'), (1, 'z', [face], '检测中'), (1, 'a', [], '检测中')):
+                (0, 'a', [face], '已标注，ID:0 相似度：94.0%'), (0, 'z', [face], '未标注 相似度：30.0%'),
+                (0, 'a', [], '检测中'), (1, 'a', [face], '已标注，赵华 相似度：94.0%'),
+                (1, 'b', [face], '已标注，周丽 相似度：94.0%'), (1, 'z', [face], '未标注 相似度：30.0%'), (1, 'a', [], '检测中')):
             obj.face_source, state['feature'], state['faces'] = source, feature, faces
             obj.clock = SimpleNamespace(tick=lambda: None)
             obj.face_recognize()
@@ -55,11 +55,11 @@ class PromptTests(unittest.TestCase):
         obj.face_source, state['feature'], state['faces'] = 0, 'a', [face]
         obj.kpu.face_compare = lambda a, b: 94.56
         self.assertEqual(obj.face_recognize(), (2, 0, 94))
-        self.assertEqual(messages[-1], 'ID:0 相似度：94.0%')
+        self.assertEqual(messages[-1], '已标注，ID:0 相似度：94.0%')
         for score, expected, transmitted in ((-5.0, '未标注 相似度：0.0%', 0),
                                              (0.0, '未标注 相似度：0.0%', 0),
-                                             (100.0, 'ID:0 相似度：100.0%', 100),
-                                             (105.0, 'ID:0 相似度：100.0%', 100)):
+                                             (100.0, '已标注，ID:0 相似度：100.0%', 100),
+                                             (105.0, '已标注，ID:0 相似度：100.0%', 100)):
             obj.kpu.face_compare = lambda a, b, score=score: score
             result = obj.face_recognize()
             self.assertEqual(result[2], transmitted)
@@ -73,7 +73,7 @@ class PromptTests(unittest.TestCase):
             self.assertIsNone(obj.face_recognize(confirm))
             self.assertEqual(messages[-1], '检测中')
         self.assertEqual(obj.face_recognize(confirm), (2, 0, 94))
-        self.assertEqual(messages[-1], 'ID:0 相似度：94.0%')
+        self.assertEqual(messages[-1], '已标注，ID:0 相似度：94.0%')
         self.assertEqual(seen, [(2, 0, 94, 0)] * 3)
         # Serialize the exact score shown on the camera and decode it through
         # both host drivers, using the real three-frame confirmation callback.
@@ -181,6 +181,12 @@ class PromptTests(unittest.TestCase):
         obj.read_only = False
         self.assertEqual(obj.recognize(), 1)
         self.assertEqual(messages[-1], 'ID：1')
+        roi.find_blobs = lambda _: []
+        self.assertIsNone(obj.recognize())
+        self.assertEqual(messages[-2:], ['识别中...', '未识别到'])
+        roi.find_blobs = lambda _: [blob] if _[0][0] == 0 else []
+        self.assertEqual(obj.recognize(), 0)
+        self.assertEqual(messages[-1], 'ID：0')
 
     def test_fruit_placeholder_and_future_labels(self):
         messages = []

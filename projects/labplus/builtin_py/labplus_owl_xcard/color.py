@@ -147,7 +147,8 @@ class Color(object):
             Draw_Prompt_Line(label, 4, 5, img)
         else:
             status_y = Draw_Prompt_Line('识别中...', 4, 5, img)
-            Draw_CJK_String('ID：{0}'.format(id), 4, status_y, img, color=PROMPT_TEXT_COLOR, outline_width=1)
+            label = '未识别到' if id is None else 'ID：{0}'.format(id)
+            Draw_CJK_String(label, 4, status_y, img, color=PROMPT_TEXT_COLOR, outline_width=1)
         self.lcd.display(img)
         del img
         del img_roi

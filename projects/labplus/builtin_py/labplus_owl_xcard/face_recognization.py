@@ -294,17 +294,16 @@ class Face_recognization(object):
                 gc.collect()
                 return None
             result_status, face_id, max_score = stable
-        if self.face_source == FACE_DATA_BUILTIN:
-            if result_status == FACE_RESULT_REGISTERED and face_id < len(BUILTIN_FACE_NAMES):
-                status_text = '%s 相似度：%.1f%%' % (BUILTIN_FACE_NAMES[face_id], max_score)
+        if result_status == FACE_RESULT_REGISTERED:
+            if self.face_source == FACE_DATA_BUILTIN and face_id < len(BUILTIN_FACE_NAMES):
+                identity = BUILTIN_FACE_NAMES[face_id]
             else:
-                status_text = '检测中'
-        elif result_status == FACE_RESULT_REGISTERED:
-            status_text = 'ID:%d 相似度：%.1f%%' % (face_id, max_score)
+                identity = 'ID:%d' % face_id
+            status_text = '已标注，%s 相似度：%.1f%%' % (identity, max_score)
         elif result_status == FACE_RESULT_UNREGISTERED:
             status_text = '未标注 相似度：%.1f%%' % max_score
         else:
-            status_text = '检测中...'
+            status_text = '检测中'
         Draw_Prompt_Line(status_text, 4, 5, img)
         a = self.lcd.display(img)
         gc.collect()    
