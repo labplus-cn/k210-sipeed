@@ -16,7 +16,7 @@ class Color(object):
         self.read_only = bool(read_only)
         self.lcd = lcd
         self.sensor = sensor
-        self.roi = [135,95,60,60]
+        self.roi = [145, 105, 40, 40]
         self.mylist = [0,0,0]
         # green_threshold = (0, 80, -70, -10, -0, 30)
         self.threshold_list = []
@@ -25,6 +25,7 @@ class Color(object):
 
         fm.register(13, fm.fpioa.GPIOHS0, force=True)
         self.key = GPIO(GPIO.GPIOHS0, GPIO.PULL_UP)
+        self._color_irq_registered = False
 
         self.change_camera()
         self.init_data()
@@ -34,9 +35,13 @@ class Color(object):
         time.sleep(3)
         self.index = -1
         self.flag_add = 0
-        self._color_button_armed = True
+        self._color_button_sequence = 0
+        self._color_button_handled = 0
+        self._color_button_last_ms = None
         self._color_feedback_id = None
         self._color_feedback_started = 0
+        self.key.irq(handler=self._color_button_irq, trigger=GPIO.IRQ_FALLING)
+        self._color_irq_registered = True
 
     def set_threshold_margin(self, l=4, a=8, b=8):
         """设置识别时 LAB 阈值的扩展范围，校准文件中的原值不会改变。"""
@@ -77,28 +82,30 @@ class Color(object):
         self.sensor.run(1)
 
 
-    def _color_button_pressed(self):
-        # Sample S1 before image processing and accept each press only once.
-        level = self.key.value()
-        if self._color_button_armed:
-            if level != 0:
-                return False
-            time.sleep_ms(15)
-            if self.key.value() != 0:
-                return False
-            self._color_button_armed = False
-            return True
-        if level != 0:
-            time.sleep_ms(15)
-            if self.key.value() != 0:
-                self._color_button_armed = True
-        return False
+    def _color_button_irq(self, pin):
+        if not self.flag_add:
+            return
+        now = time.ticks_ms()
+        if (self._color_button_last_ms is None or
+                time.ticks_diff(now, self._color_button_last_ms) >= 200):
+            self._color_button_last_ms = now
+            self._color_button_sequence = (self._color_button_sequence + 1) & 255
+
+    def __del__(self):
+        self.flag_add = 0
+        key = getattr(self, 'key', None)
+        if key is not None and getattr(self, '_color_irq_registered', False):
+            self._color_irq_registered = False
+            key.irq(handler=None)
+            key.disirq()
 
     def add_color(self,num=3):
         if self.read_only:
             raise RuntimeError('offline built-in color data is read-only')
         self.flag_add = 1
-        pressed = self._color_button_pressed()
+        sequence = self._color_button_sequence
+        pressed = sequence != self._color_button_handled
+        self._color_button_handled = sequence
         # self.clear_data()
         mylist = [0,0,0]
         # index = -1
@@ -157,7 +164,8 @@ class Color(object):
             if blobs_roi:
                 for b in blobs_roi:
                     pixels = b.pixels()
-                    if pixels >= 2000 and pixels > best_pixels:
+                    # Keep the previous minimum coverage ratio after reducing the ROI.
+                    if pixels >= 889 and pixels > best_pixels:
                         best_pixels = pixels
                         id = i
             del blobs_roi
@@ -213,6 +221,8 @@ class Color(object):
     def clear_data(self):
         if self.read_only:
             raise RuntimeError('offline built-in color data is read-only')
+        self._color_button_handled = getattr(self, '_color_button_sequence', 0)
+        self._color_button_last_ms = None
         with open(self.record_path, "w") as f:
             f.close()
         self.threshold_list = []

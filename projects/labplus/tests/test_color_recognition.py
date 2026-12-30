@@ -27,12 +27,12 @@ def make_color(board):
 
 
 class ColorRecognitionTests(unittest.TestCase):
-    def test_xcard_color_enrollment_one_record_per_press(self):
+    def test_xcard_color_press_during_snapshot_and_debounce(self):
         color = make_color("labplus_owl_xcard")
-        levels = iter((0, 0, 0, 1, 1, 0, 0))
-        delays, saved = [], []
-        env = color._color_button_pressed.__func__.__globals__
-        env["time"] = SimpleNamespace(sleep_ms=delays.append, ticks_ms=lambda: 100,
+        now = [1000]
+        saved = []
+        env = color._color_button_irq.__func__.__globals__
+        env["time"] = SimpleNamespace(ticks_ms=lambda: now[0],
                                       ticks_diff=lambda a, b: a - b)
         env["image"] = SimpleNamespace(lab_to_rgb=lambda _: (0, 0, 0))
         percentile = SimpleNamespace(l_value=lambda: 20, a_value=lambda: -10, b_value=lambda: 30)
@@ -41,31 +41,46 @@ class ColorRecognitionTests(unittest.TestCase):
                                 b_min=lambda: 30, b_max=lambda: 50)
         hist = SimpleNamespace(get_percentile=lambda _: percentile, get_statistics=lambda: stats)
         frame = SimpleNamespace(get_histogram=lambda **_: hist, draw_rectangle=lambda *a: frame)
-        color.key = SimpleNamespace(value=lambda: next(levels))
-        color.sensor = SimpleNamespace(snapshot=lambda: frame)
+        snapshots = [0]
+        def snapshot():
+            snapshots[0] += 1
+            if snapshots[0] == 1:
+                color._color_button_irq(None)
+                now[0] += 10
+                color._color_button_irq(None)
+            return frame
+        color.sensor = SimpleNamespace(snapshot=snapshot)
         color.lcd = SimpleNamespace(display=lambda _: None)
         color.save_data = saved.append
         color.threshold_list, color.index, color.flag_add = [], -1, 1
-        color._color_button_armed = True
+        color._color_button_sequence = color._color_button_handled = 0
+        color._color_button_last_ms = None
         color._color_feedback_id, color._color_feedback_started = None, 0
-        for _ in range(4):
-            color.add_color(2)
+        color.add_color(2)
+        self.assertEqual(len(saved), 0)
+        color.add_color(2)
+        self.assertEqual(len(saved), 1)
+        color.add_color(2)
+        self.assertEqual(len(saved), 1)
+        now[0] += 250
+        color._color_button_irq(None)
+        color.add_color(2)
         self.assertEqual(len(saved), 2)
-        self.assertEqual(color.threshold_list, saved)
         self.assertEqual(color.flag_add, 0)
-        self.assertEqual(delays, [15, 15, 15])
+        now[0] += 250
+        color._color_button_irq(None)
+        self.assertEqual(color._color_button_sequence, color._color_button_handled)
 
-    def test_xcard_s1_debounce_and_release(self):
+    def test_xcard_color_irq_cleanup(self):
         color = make_color("labplus_owl_xcard")
-        levels = iter((0, 1, 0, 0, 0, 0, 1, 0, 1, 1, 0, 0))
-        delays = []
-        color.key = SimpleNamespace(value=lambda: next(levels))
-        color._color_button_armed = True
-        color._color_button_pressed.__func__.__globals__["time"] = SimpleNamespace(
-            sleep_ms=delays.append)
-        self.assertEqual([color._color_button_pressed() for _ in range(7)],
-                         [False, True, False, False, False, False, True])
-        self.assertEqual(delays, [15] * 5)
+        calls = []
+        color.key = SimpleNamespace(irq=lambda **kw: calls.append(("irq", kw)),
+                                    disirq=lambda: calls.append(("disirq",)))
+        color._color_irq_registered = True
+        color.__del__()
+        self.assertEqual(calls, [("irq", {"handler": None}), ("disirq",)])
+        color.__del__()
+        self.assertEqual(len(calls), 2)
 
     def test_xcard_default_margin(self):
         path = PROJECT / "builtin_py" / "labplus_owl_xcard" / "color.py"
@@ -80,6 +95,14 @@ class ColorRecognitionTests(unittest.TestCase):
         self.assertEqual(color.threshold_margin, defaults[0])
         self.assertEqual(color._expanded_threshold((20, 40, -30, -10, 50, 60)),
                          (16, 44, -38, -2, 42, 68))
+
+    def test_xcard_color_roi_keeps_original_center(self):
+        path = PROJECT / "builtin_py" / "labplus_owl_xcard" / "color.py"
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        assignments = [node for node in ast.walk(tree) if isinstance(node, ast.Assign)
+                       and any(isinstance(target, ast.Attribute) and target.attr == "roi"
+                               for target in node.targets)]
+        self.assertEqual([ast.literal_eval(node.value) for node in assignments], [[145, 105, 40, 40]])
 
     def test_expand_bounds_and_clamp(self):
         for board in BOARDS:
@@ -98,7 +121,9 @@ class ColorRecognitionTests(unittest.TestCase):
                      ([[2200], [2500, 100]], 1),
                      ([[2000], [2000]], 0),
                      ([[1999], []], 'board-dependent'),
-                     ([[999], []], None),
+                     ([[999], []], 'xcard-only'),
+                     ([[888], []], None),
+                     ([[889], []], 'xcard-only'),
                      ([[1000], []], 'board-dependent'),
                      ([[], []], None)]
         for board in BOARDS:
@@ -114,7 +139,10 @@ class ColorRecognitionTests(unittest.TestCase):
                     color.sensor = SimpleNamespace(snapshot=lambda: img)
                     color.lcd = SimpleNamespace(display=lambda image: None)
                     if expected == 'board-dependent':
-                        expected = 0 if board == 'labplus_owl_2024' else None
+                        threshold = 889 if board == 'labplus_owl_xcard' else (1000 if board == 'labplus_owl_2024' else 2000)
+                        expected = 0 if blob_sizes[0][0] >= threshold else None
+                    elif expected == 'xcard-only':
+                        expected = 0 if board == 'labplus_owl_xcard' else None
                     self.assertEqual(color.recognize(), expected)
 
 
