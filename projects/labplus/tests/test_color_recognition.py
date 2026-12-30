@@ -27,6 +27,46 @@ def make_color(board):
 
 
 class ColorRecognitionTests(unittest.TestCase):
+    def test_xcard_color_enrollment_one_record_per_press(self):
+        color = make_color("labplus_owl_xcard")
+        levels = iter((0, 0, 0, 1, 1, 0, 0))
+        delays, saved = [], []
+        env = color._color_button_pressed.__func__.__globals__
+        env["time"] = SimpleNamespace(sleep_ms=delays.append, ticks_ms=lambda: 100,
+                                      ticks_diff=lambda a, b: a - b)
+        env["image"] = SimpleNamespace(lab_to_rgb=lambda _: (0, 0, 0))
+        percentile = SimpleNamespace(l_value=lambda: 20, a_value=lambda: -10, b_value=lambda: 30)
+        stats = SimpleNamespace(l_min=lambda: 20, l_max=lambda: 40,
+                                a_min=lambda: -30, a_max=lambda: -10,
+                                b_min=lambda: 30, b_max=lambda: 50)
+        hist = SimpleNamespace(get_percentile=lambda _: percentile, get_statistics=lambda: stats)
+        frame = SimpleNamespace(get_histogram=lambda **_: hist, draw_rectangle=lambda *a: frame)
+        color.key = SimpleNamespace(value=lambda: next(levels))
+        color.sensor = SimpleNamespace(snapshot=lambda: frame)
+        color.lcd = SimpleNamespace(display=lambda _: None)
+        color.save_data = saved.append
+        color.threshold_list, color.index, color.flag_add = [], -1, 1
+        color._color_button_armed = True
+        color._color_feedback_id, color._color_feedback_started = None, 0
+        for _ in range(4):
+            color.add_color(2)
+        self.assertEqual(len(saved), 2)
+        self.assertEqual(color.threshold_list, saved)
+        self.assertEqual(color.flag_add, 0)
+        self.assertEqual(delays, [15, 15, 15])
+
+    def test_xcard_s1_debounce_and_release(self):
+        color = make_color("labplus_owl_xcard")
+        levels = iter((0, 1, 0, 0, 0, 0, 1, 0, 1, 1, 0, 0))
+        delays = []
+        color.key = SimpleNamespace(value=lambda: next(levels))
+        color._color_button_armed = True
+        color._color_button_pressed.__func__.__globals__["time"] = SimpleNamespace(
+            sleep_ms=delays.append)
+        self.assertEqual([color._color_button_pressed() for _ in range(7)],
+                         [False, True, False, False, False, False, True])
+        self.assertEqual(delays, [15] * 5)
+
     def test_xcard_default_margin(self):
         path = PROJECT / "builtin_py" / "labplus_owl_xcard" / "color.py"
         tree = ast.parse(path.read_text(encoding="utf-8"))

@@ -34,6 +34,9 @@ class Color(object):
         time.sleep(3)
         self.index = -1
         self.flag_add = 0
+        self._color_button_armed = True
+        self._color_feedback_id = None
+        self._color_feedback_started = 0
 
     def set_threshold_margin(self, l=4, a=8, b=8):
         """设置识别时 LAB 阈值的扩展范围，校准文件中的原值不会改变。"""
@@ -74,10 +77,28 @@ class Color(object):
         self.sensor.run(1)
 
 
+    def _color_button_pressed(self):
+        # Sample S1 before image processing and accept each press only once.
+        level = self.key.value()
+        if self._color_button_armed:
+            if level != 0:
+                return False
+            time.sleep_ms(15)
+            if self.key.value() != 0:
+                return False
+            self._color_button_armed = False
+            return True
+        if level != 0:
+            time.sleep_ms(15)
+            if self.key.value() != 0:
+                self._color_button_armed = True
+        return False
+
     def add_color(self,num=3):
         if self.read_only:
             raise RuntimeError('offline built-in color data is read-only')
         self.flag_add = 1
+        pressed = self._color_button_pressed()
         # self.clear_data()
         mylist = [0,0,0]
         # index = -1
@@ -104,25 +125,23 @@ class Color(object):
 
         status_y = Draw_Prompt_Line('按S1键录入中心框颜色', 4, 5, img)
         # Draw_CJK_String('', 5, 20, img, color=(0, 128, 0))
-        if self.key.value() == 0:
-            time.sleep_ms(30)
-            if self.key.value() == 0:
-                self.index += 1
-                self.threshold_list.append(LAB)
-                self.save_data(LAB)
-                Draw_CJK_String('添加待识别颜色，id：{0}'.format(self.index), 4, status_y, img, color=PROMPT_TEXT_COLOR, outline_width=1)
-                # img.draw_string(5,35, 'L_min:{0},L_max:{1},A_min:{2},A_max:{3},B_min:{4},B_max:{5}'.format(LAB[0],LAB[1],LAB[2],LAB[3],LAB[4],LAB[5]), scale=1) 
-                self.lcd.display(img)
-                time.sleep_ms(3000)
-                if self.index >= num-1:
-                    # print(self.threshold_list)
-                    del img
-                    # break
-                    self.index = -1
-                    self.flag_add = 0
-                    gc.collect()
-                    return
+        if pressed:
+            self.index += 1
+            self.threshold_list.append(LAB)
+            self.save_data(LAB)
+            self._color_feedback_id = self.index
+            self._color_feedback_started = time.ticks_ms()
+            if self.index >= num-1:
+                self.index = -1
+                self.flag_add = 0
+        if (self._color_feedback_id is not None
+                and time.ticks_diff(time.ticks_ms(), self._color_feedback_started) < 3000):
+            Draw_CJK_String('添加待识别颜色，id：{0}'.format(self._color_feedback_id), 4, status_y, img, color=PROMPT_TEXT_COLOR, outline_width=1)
+        else:
+            self._color_feedback_id = None
         self.lcd.display(img)
+        if not self.flag_add:
+            self._color_feedback_id = None
         del img
         gc.collect()
 
