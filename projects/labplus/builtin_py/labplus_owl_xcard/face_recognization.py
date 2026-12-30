@@ -74,6 +74,13 @@ class Face_recognization(object):
 
             self.flag_add = 0
             self.tmp_num = 0
+            self._face_press_sequence = 0
+            self._face_press_handled = 0
+            self._face_press_last_ms = None
+            self._face_irq_registered = False
+            self._face_irq_callback = self._face_button_irq
+            self.key.irq(handler=self._face_irq_callback, trigger=GPIO.IRQ_FALLING)
+            self._face_irq_registered = True
         except Exception:
             try:
                 self.__del__()
@@ -152,6 +159,9 @@ class Face_recognization(object):
             raise RuntimeError('built-in face database is read-only')
         # self.clear_data()
         self.flag_add = 1
+        sequence = self._face_press_sequence
+        pressed = sequence != self._face_press_handled
+        self._face_press_handled = sequence
         img = self.sensor.snapshot()
         self.clock.tick()
         code = self.kpu.run_yolo2(self.task_fd, img)
@@ -193,22 +203,17 @@ class Face_recognization(object):
                                  for record in self.record_ftrs)
                 status_y = Draw_Prompt_Line('按S1键添加人脸数据', 4, 5, img)
                 # 5、人脸数据存入库中
-                if not registered and self.key.value() == 0:
-                    time.sleep_ms(30)
-                    if self.key.value() == 0:
-                        self.save_data(feature)
-                        self.record_ftr = feature
-                        self.record_ftrs.append(self.record_ftr)
-                        registered = True
-                        Draw_CJK_String('已标注', 4, status_y, img, color=PROMPT_TEXT_COLOR, outline_width=1)
-                        self.lcd.display(img)
-                        time.sleep(3)
-                        self.tmp_num = self.tmp_num + 1
-                        if self.tmp_num >= self.face_num:
-                            # return
-                            self.flag_add = 2
-                            return
-                        break
+                if not registered and pressed:
+                    self.save_data(feature)
+                    self.record_ftr = feature
+                    self.record_ftrs.append(self.record_ftr)
+                    registered = True
+                    Draw_CJK_String('已标注', 4, status_y, img, color=PROMPT_TEXT_COLOR, outline_width=1)
+                    self.lcd.display(img)
+                    self.tmp_num = self.tmp_num + 1
+                    if self.tmp_num >= self.face_num:
+                        self.flag_add = 2
+                    return
                 Draw_CJK_String('已标注' if registered else '未标注', 4, status_y, img,
                                 color=PROMPT_TEXT_COLOR, outline_width=1)
                 break 
@@ -392,8 +397,27 @@ class Face_recognization(object):
         self.record_ftrs = []
         time.sleep_ms(5)
 
+    def _face_button_irq(self, pin):
+        if getattr(self, 'flag_add', 0) != 1:
+            return
+        now = time.ticks_ms()
+        if self._face_press_last_ms is None or time.ticks_diff(now, self._face_press_last_ms) >= 200:
+            self._face_press_last_ms = now
+            self._face_press_sequence = (self._face_press_sequence + 1) & 255
+
     def __del__(self):
         failed = False
+        if getattr(self, '_face_irq_registered', False):
+            self._face_irq_registered = False
+            self.flag_add = 0
+            try:
+                self.key.disirq()
+                self.key.irq(handler=None)
+                self.key.disirq()
+                self._face_irq_callback = None
+            except Exception as e:
+                print('[face button release]', e)
+                failed = True
         for name in ("task_fe", "task_ld", "task_fd"):
             task = getattr(self, name, None)
             if task is not None:

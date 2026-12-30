@@ -218,8 +218,10 @@ class WorkspaceStorageTests(unittest.TestCase):
         env['fm'] = SimpleNamespace(register=lambda *args, **kwargs: None,
                                     fpioa=SimpleNamespace(GPIOHS0=0, GPIOHS1=1))
         class GPIO:
-            GPIOHS0, GPIOHS1, PULL_UP = 0, 1, 2
+            GPIOHS0, GPIOHS1, PULL_UP, IRQ_FALLING = 0, 1, 2, 3
             def __init__(self, *args): pass
+            def irq(self, **kwargs): pass
+            def disirq(self): pass
         env['GPIO'] = GPIO
         class KPU:
             def memtest(self): pass

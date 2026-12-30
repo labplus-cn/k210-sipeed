@@ -167,8 +167,8 @@ class Color(object):
             if blobs_roi:
                 for b in blobs_roi:
                     pixels = b.pixels()
-                    # Keep the previous minimum coverage ratio after reducing the ROI.
-                    if pixels >= 889 and pixels > best_pixels:
+                    # Allow a smaller solid-color region inside the 40x40 ROI.
+                    if pixels >= 700 and pixels > best_pixels:
                         best_pixels = pixels
                         id = i
             del blobs_roi

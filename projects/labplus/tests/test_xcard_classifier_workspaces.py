@@ -32,7 +32,8 @@ def classifier_class(files):
     tree = ast.parse(SOURCE.read_text(encoding='utf-8'))
     cls = next(node for node in tree.body if isinstance(node, ast.ClassDef))
     env = {'gc': gc, 'os': SimpleNamespace(stat=fake_stat(files)),
-           'time': SimpleNamespace(sleep_ms=lambda ms: None),
+           'time': SimpleNamespace(sleep_ms=lambda ms: None, ticks_ms=lambda: 1000,
+                                   ticks_diff=lambda a, b: a - b),
            'Draw_CJK_String': lambda *a, **kw: None,
            'PROMPT_TEXT_COLOR': (255, 255, 0)}
     exec(compile(ast.Module(body=[cls], type_ignores=[]), str(SOURCE), 'exec'), env)
@@ -65,6 +66,9 @@ class WorkspaceTests(unittest.TestCase):
         obj.lcd = SimpleNamespace(display=lambda image: None)
         obj._show_message = messages.append
         obj.class_num, obj.threshold, obj.trained = 3, 6, True
+        obj._class_press_seq, obj._class_press_handled = 1, 0
+        obj._sample_press_seq = obj._sample_press_handled = 0
+        obj._capture_feedback = None
         obj.model, obj.kpu = None, None
         obj.classifier = SimpleNamespace(add_class_img=lambda image: 0,
                                          predict=lambda image: (0, 2))
@@ -127,7 +131,9 @@ class WorkspaceTests(unittest.TestCase):
         tree = ast.parse(source.read_text(encoding='utf-8'))
         node = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'Face_recognization')
         messages, stored = [], []
-        env = {'gc': gc, 'time': SimpleNamespace(sleep_ms=lambda _: None, sleep=lambda _: None),
+        now = [1000]
+        env = {'gc': gc, 'time': SimpleNamespace(sleep_ms=lambda _: None, sleep=lambda _: None,
+                                                 ticks_ms=lambda: now[0], ticks_diff=lambda a, b: a - b),
                'Draw_CJK_String': lambda text, *a, **kw: messages.append(text),
                'Draw_Prompt_Line': lambda text, *a, **kw: messages.append(text) or 30,
                'PROMPT_TEXT_COLOR': (255, 204, 0),
@@ -137,6 +143,8 @@ class WorkspaceTests(unittest.TestCase):
         exec(compile(ast.Module(body=[node], type_ignores=[]), str(source), 'exec'), env)
         obj = object.__new__(env['Face_recognization'])
         obj.record_ftrs, obj.tmp_num, obj.face_num, obj.accuracy = [], 0, 2, 80
+        obj._face_press_sequence, obj._face_press_handled = 0, 0
+        obj._face_press_last_ms, obj.flag_add = None, 1
         obj.clock = SimpleNamespace(tick=lambda: None)
         obj.key = SimpleNamespace(value=lambda: 0)
         obj.lcd = SimpleNamespace(display=lambda _: None)
@@ -155,6 +163,8 @@ class WorkspaceTests(unittest.TestCase):
                                   face_encode=lambda _: feature[0],
                                   face_compare=lambda a, b: 95 if a == b else 10,
                                   deinit=lambda _: None)
+        obj._face_button_irq(None)
+        obj._face_button_irq(None)
         obj.add_face()
         self.assertEqual(stored, ['A'])
         self.assertEqual(messages, ['按S1键添加人脸数据', '已标注'])
@@ -164,6 +174,8 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(messages, ['按S1键添加人脸数据', '已标注'])
         messages.clear()
         feature[0] = 'B'
+        now[0] += 250
+        obj._face_button_irq(None)
         obj.add_face()
         self.assertEqual(stored, ['A', 'B'])
         self.assertEqual(obj.flag_add, 2)

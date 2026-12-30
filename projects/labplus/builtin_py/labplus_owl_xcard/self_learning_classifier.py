@@ -50,6 +50,18 @@ class Self_learning_classifier(object):
         self.flag_save = 0
         self.class_img_num = 0
         self.sample_img_num = 0
+        self._class_press_seq = self._class_press_handled = 0
+        self._sample_press_seq = self._sample_press_handled = 0
+        self._class_press_last_ms = self._sample_press_last_ms = None
+        self._class_irq_registered = self._sample_irq_registered = False
+        self._class_irq_callback = self._class_button_irq
+        self._sample_irq_callback = self._sample_button_irq
+        self.key.irq(handler=self._class_irq_callback, trigger=GPIO.IRQ_FALLING)
+        self._class_irq_registered = True
+        self.key_b.irq(handler=self._sample_irq_callback, trigger=GPIO.IRQ_FALLING)
+        self._sample_irq_registered = True
+        self._capture_feedback = None
+        self._capture_feedback_started = 0
 
         # A selected workspace resumes its own saved classifier, when present.
         if self.storage_path is not None and self._workspace_has_data(self.storage_path):
@@ -87,45 +99,76 @@ class Self_learning_classifier(object):
         self.class_num = self.requested_class_num
         self.sample_num = self.requested_sample_num
         self.classifier = self.kpu.classifier(self.model, self.class_num, self.sample_num)
+    self._class_press_seq = getattr(self, '_class_press_seq', 0)
+    self._sample_press_seq = getattr(self, '_sample_press_seq', 0)
+    self._class_press_handled = self._class_press_seq
+    self._sample_press_handled = self._sample_press_seq
+    self._class_press_last_ms = self._sample_press_last_ms = None
+    self._capture_feedback = None
     self.flag_add_class = 1
+
+  def _class_button_irq(self, pin):
+    if not getattr(self, 'flag_add_class', 0):
+        return
+    now = time.ticks_ms()
+    if self._class_press_last_ms is None or time.ticks_diff(now, self._class_press_last_ms) >= 200:
+        self._class_press_last_ms = now
+        self._class_press_seq = (self._class_press_seq + 1) & 255
+
+  def _sample_button_irq(self, pin):
+    if not getattr(self, 'flag_add_sample', 0):
+        return
+    now = time.ticks_ms()
+    if self._sample_press_last_ms is None or time.ticks_diff(now, self._sample_press_last_ms) >= 200:
+        self._sample_press_last_ms = now
+        self._sample_press_seq = (self._sample_press_seq + 1) & 255
+
+  def _show_capture_prompt(self, prompt):
+    if (self._capture_feedback is not None and
+            time.ticks_diff(time.ticks_ms(), self._capture_feedback_started) < 2000):
+        self._show_message(self._capture_feedback)
+    else:
+        self._capture_feedback = None
+        self._show_message(prompt)
 
   def add_class_img(self):
     self.flag_add_class = 1
     self.flag_add_sample = 0
     # while True:
+    sequence = self._class_press_seq
+    pressed = sequence != self._class_press_handled
+    self._class_press_handled = sequence
     self.img = self.sensor.snapshot()
-    if self.key.value() == 0:
-        time.sleep_ms(30)
-        if self.key.value() == 0:
-          index = self.classifier.add_class_img(self.img)
-          self._show_message('已添加结果{0}'.format(index + 1))
-          time.sleep_ms(3000)
-          if index >= self.class_num-1:
-            # print("Add class self.img successed.")
-            del self.img
+    if pressed:
+        index = self.classifier.add_class_img(self.img)
+        self._capture_feedback = '已添加结果{0}'.format(index + 1)
+        self._capture_feedback_started = time.ticks_ms()
+        self._show_message(self._capture_feedback)
+        if index >= self.class_num-1:
             self.flag_add_class = 0
+            self._sample_press_handled = self._sample_press_seq
             self.flag_add_sample = 1
-          return
-    self._show_message('按S1依次录入类别')
+        return
+    self._show_capture_prompt('按S1依次录入类别')
    
   # capture self.img
   def add_sample_img(self):
     self.flag_add_sample = 1
     # while True:
+    sequence = self._sample_press_seq
+    pressed = sequence != self._sample_press_handled
+    self._sample_press_handled = sequence
     self.img = self.sensor.snapshot()
-    if self.key_b.value() == 0:
-        time.sleep_ms(30)
-        if self.key_b.value() == 0:
-          index = self.classifier.add_sample_img(self.img)
-          self._show_message('已采集样本:{0}'.format(index+1))
-          time.sleep_ms(2000)
-          if index >= self.sample_num-1:
-            print("Add sample self.img successed.")
-            # del self.img
+    if pressed:
+        index = self.classifier.add_sample_img(self.img)
+        self._capture_feedback = '已采集样本:{0}'.format(index+1)
+        self._capture_feedback_started = time.ticks_ms()
+        self._show_message(self._capture_feedback)
+        if index >= self.sample_num-1:
             self.flag_add_sample = 0
             self.flag_train=1
-          return
-    self._show_message('按S2录入训练样本')
+        return
+    self._show_capture_prompt('按S2录入训练样本')
 
   # train
   def train(self):
@@ -364,6 +407,21 @@ class Self_learning_classifier(object):
       return False
   
   def __del__(self):
+    self.flag_add_class = self.flag_add_sample = 0
+    button_release_failed = False
+    for flag, key_name, callback in (('_class_irq_registered', 'key', '_class_irq_callback'),
+                                     ('_sample_irq_registered', 'key_b', '_sample_irq_callback')):
+        if getattr(self, flag, False):
+            setattr(self, flag, False)
+            try:
+                key = getattr(self, key_name)
+                key.disirq()
+                key.irq(handler=None)
+                key.disirq()
+                setattr(self, callback, None)
+            except Exception as error:
+                print('[classifier button release]', error)
+                button_release_failed = True
     if getattr(self, "classifier", None) is not None:
         # Native classifier objects have a GC finaliser; do not call it twice.
         self.classifier = None
@@ -373,6 +431,8 @@ class Self_learning_classifier(object):
         self.kpu.deinit(task)
         self.model = None
     self.img = None
+    if button_release_failed:
+        raise RuntimeError('classifier button release failed')
 
 
   def change_camera(self):

@@ -534,6 +534,8 @@ class AICamera(object):
                     elif(CMD[6]==0):
                         self.led.off()                    
                 elif(CMD[3]==0x01 and CMD[4]==99 and CMD[5]==0x01):
+                    self.btn_A.rebind()
+                    self.btn_B.rebind()
                     self.k210.mode = FACTORY_MODE
                     if self.sd_test():
                         self.tf_status = 1
@@ -588,6 +590,10 @@ class AICamera(object):
                     self.fac.flag_add = 0
                     self.fac.clear_data()
                     self.fac.tmp_num = 0
+                    self.fac._face_press_sequence = getattr(self.fac, '_face_press_sequence', 0)
+                    self.fac._face_press_handled = self.fac._face_press_sequence
+                    self.fac._face_press_last_ms = None
+                    self.fac.flag_add = 1
                     self.k210.flag_add = 1
                 elif(CMD[3]==0x05 and CMD[4]==0x03):
                     if(self.fac.flag_add!=1):

@@ -157,6 +157,7 @@ class button:
 
     def __init__(self, pin, invert=False):
         global button_timer_inited
+        self.pin = pin
         fm.register(pin, fm.fpioa.GPIOHS0 + pin,force=True)
         self.GPIO = GPIO(GPIO.GPIOHS0 + pin, GPIO.IN, GPIO.PULL_UP)
         self.state = self.GPIO.value()
@@ -183,6 +184,12 @@ class button:
         button.btn_list.remove(self)
         if len(button.btn_list) == 0:
             self.tim.stop()
+
+    def rebind(self):
+        fm.register(self.pin, fm.fpioa.GPIOHS0 + self.pin, force=True)
+        self.counter = 0
+        self.curr_state = self.pre_state = button.KEY_UP
+        self.pressed = 0
 
     def update(self):
         if self.GPIO.value():
