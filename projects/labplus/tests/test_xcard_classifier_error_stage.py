@@ -1,4 +1,5 @@
 """Report where a classifier training or save error occurred."""
+import itertools
 import unittest
 
 from test_mode_initialization import load_camera
@@ -7,19 +8,21 @@ import test_xcard_classifier_atomic
 
 class ClassifierErrorStageTests(unittest.TestCase):
     def test_train_and_save_failures_report_the_stage_and_preserve_other_workspace(self):
-        for stage in ('train', 'select slot', 'write classifier', 'checksum classifier',
-                      'load classifier', 'write metadata', 'verify metadata', 'success display'):
-            with self.subTest(stage=stage):
+        stages = ('train', 'select slot', 'write classifier', 'checksum classifier',
+                  'load classifier', 'write metadata', 'verify metadata', 'success display')
+        workspaces = (('creative', 'offline', 2), ('offline', 'creative', 1))
+        for stage, (workspace, other, workspace_id) in itertools.product(stages, workspaces):
+            with self.subTest(stage=stage, workspace=workspace):
                 storage = test_xcard_classifier_atomic.WorkspaceStorageTests('runTest')
                 storage.setUp()
                 try:
-                    storage.save('offline', 'offline-data')
-                    before = storage.snapshot('offline')
-                    obj = storage.obj('creative')
+                    storage.save(other, 'other-data')
+                    before = storage.snapshot(other)
+                    obj = storage.obj(workspace)
                     camera, env = load_camera('labplus_owl_xcard')
                     camera.slc = obj
                     camera.k210.mode = env['SELF_LEARNING_CLASSIFIER_MODE']
-                    camera.k210.slc_transaction = (2, 1, 2, 3)
+                    camera.k210.slc_transaction = (workspace_id, 1, 2, 3)
                     def fail(*args, **kwargs):
                         raise OSError(5, 'EIO')
                     if stage == 'train':
@@ -52,7 +55,37 @@ class ClassifierErrorStageTests(unittest.TestCase):
                     camera._send_runtime_uart_error(camera.k210.mode, raised.exception)
                     self.assertTrue(sent[0].startswith('SLC ' + stage + ': '), sent)
                     self.assertIsNone(camera._last_slc_error_stage)
-                    self.assertEqual(storage.snapshot('offline'), before)
+                    self.assertEqual(storage.snapshot(other), before)
+                    obj.__del__()
+                finally:
+                    storage.doCleanups()
+
+    def test_success_notifies_and_saves_only_selected_workspace(self):
+        for workspace, other, workspace_id in (('creative', 'offline', 2),
+                                                ('offline', 'creative', 1)):
+            with self.subTest(workspace=workspace):
+                storage = test_xcard_classifier_atomic.WorkspaceStorageTests('runTest')
+                storage.setUp()
+                try:
+                    storage.save(workspace, 'old')
+                    storage.save(other, 'other')
+                    before = storage.snapshot(other)
+                    obj = storage.obj(workspace)
+                    obj.classifier.value = 'new'
+                    obj.flag_train = 1
+                    camera, env = load_camera('labplus_owl_xcard')
+                    camera.slc = obj
+                    camera.k210.mode = env['SELF_LEARNING_CLASSIFIER_MODE']
+                    camera.k210.slc_transaction = (workspace_id, 1, 2, 3)
+                    notifications = []
+                    camera.AI_Uart_CMD = lambda *args: notifications.append(args)
+                    camera._train_classifier()
+                    self.assertTrue(obj.trained)
+                    self.assertIsNone(obj._operation_stage)
+                    self.assertEqual(camera.k210.slc_transaction_status, 2)
+                    self.assertEqual(notifications, [(1, 6, 4, [1])])
+                    self.assertEqual(storage.load(workspace), 'new')
+                    self.assertEqual(storage.snapshot(other), before)
                     obj.__del__()
                 finally:
                     storage.doCleanups()

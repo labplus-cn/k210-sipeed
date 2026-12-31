@@ -170,9 +170,11 @@ STATIC mp_uint_t file_obj_ioctl(mp_obj_t o_in, mp_uint_t request, uintptr_t arg,
         return 0;
 
     } else if (request == MP_STREAM_FLUSH) {
-        uint32_t ret = SPIFFS_fflush(fp.fs, fp.fd);
-        if (ret != 0) {
-            *errcode = MP_EIO;
+        // SPIFFS_fflush can return the number of cached bytes written;
+        // only a negative result indicates an error.
+        int32_t ret = SPIFFS_fflush(fp.fs, fp.fd);
+        if (ret < 0) {
+            *errcode = spiffs_error_to_mperrno(ret);
             return MP_STREAM_ERROR;
         }
         return 0;
