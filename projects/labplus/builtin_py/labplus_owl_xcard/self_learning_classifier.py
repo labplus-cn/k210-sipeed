@@ -172,13 +172,16 @@ class Self_learning_classifier(object):
 
   # train
   def train(self):
+    self._operation_stage = 'train'
     try:
       self.classifier.train()
     finally:
       self.flag_train=0
     if self.storage_path is not None:
+      self._operation_stage = 'save'
       self.save_classifier(self.storage_path)
     self.trained = True
+    self._operation_stage = None
 
   def predict(self):
     gc.collect()
@@ -206,6 +209,7 @@ class Self_learning_classifier(object):
       self._save_workspace_classifier(name)
     else:
       self.classifier.save(name)
+    self._operation_stage = 'success display'
     self.img = self.sensor.snapshot()
     self._show_message('保存模型成功')
     time.sleep_ms(1500)
@@ -310,16 +314,20 @@ class Self_learning_classifier(object):
     return slot, generation
 
   def _save_workspace_classifier(self, name):
+    self._operation_stage = 'select slot'
     slot, generation = self._workspace_save_slot(name)
     data = name + '.' + str(slot)
     meta = data + '.meta'
     if self._classifier_exists(meta):
       os.remove(meta)
+    self._operation_stage = 'write classifier'
     self.classifier.save(data)
+    self._operation_stage = 'checksum classifier'
     size, crc = self._file_checksum(data)
     if size <= 0:
       raise OSError('empty classifier file')
     # Verify the native loader accepts the file before publishing its metadata.
+    self._operation_stage = 'load classifier'
     candidate, class_num, sample_num = self.kpu.classifier.load(self.model, data)
     try:
       if class_num != self.class_num or sample_num != self.sample_num:
@@ -329,9 +337,11 @@ class Self_learning_classifier(object):
       gc.collect()
     header = '2 {} {} {}'.format(generation, size, crc)
     header_crc = ubinascii.crc32(header.encode('ascii')) & 0xffffffff
+    self._operation_stage = 'write metadata'
     with open(meta, 'w') as target:
       target.write('{} {}\n'.format(header, header_crc))
       target.flush()
+    self._operation_stage = 'verify metadata'
     if (generation, slot, data) not in self._workspace_records(name):
       raise OSError('classifier commit verification failed')
 

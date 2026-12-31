@@ -455,6 +455,10 @@ class AICamera(object):
 
     def _send_runtime_uart_error(self, mode, message):
         text = str(message) or type(message).__name__
+        stage = getattr(self, '_last_slc_error_stage', None)
+        self._last_slc_error_stage = None
+        if mode == SELF_LEARNING_CLASSIFIER_MODE and stage:
+            text = 'SLC ' + stage + ': ' + text
         now = time.ticks_ms()
         previous = getattr(self, "_last_runtime_uart_error", None)
         if previous is not None and previous[0] == (mode, text) and time.ticks_diff(now, previous[1]) < 1000:
@@ -749,6 +753,7 @@ class AICamera(object):
                     self.tf_sn = str(sn)
                     
     def _train_classifier(self):
+        self._last_slc_error_stage = None
         save_path = None
         if self.slc.storage_path is None and self.k210.flag_slc_mode_save:
             save_path = self.k210.slc_mode_name
@@ -762,6 +767,7 @@ class AICamera(object):
                     self.k210.slc_transaction_status = 2
                 self.AI_Uart_CMD(0x01, 0x06, 0x04, [1])
         except Exception:
+            self._last_slc_error_stage = getattr(self.slc, '_operation_stage', None)
             if self.k210.slc_transaction is not None:
                 self.k210.slc_transaction_status = 3
             raise
