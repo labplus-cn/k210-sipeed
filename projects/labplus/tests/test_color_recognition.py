@@ -170,8 +170,9 @@ class ColorRecognitionTests(unittest.TestCase):
                      ([[2000], [2000]], 0),
                      ([[1999], []], 'board-dependent'),
                      ([[999], []], 'xcard-only'),
-                     ([[699], []], None),
-                     ([[700], []], 'xcard-only'),
+                     ([[599], []], None),
+                     ([[600], []], 'xcard-only'),
+                     ([[699], []], 'xcard-only'),
                      ([[888], []], 'xcard-only'),
                      ([[889], []], 'xcard-only'),
                      ([[1000], []], 'board-dependent'),
@@ -189,7 +190,7 @@ class ColorRecognitionTests(unittest.TestCase):
                     color.sensor = SimpleNamespace(snapshot=lambda: img)
                     color.lcd = SimpleNamespace(display=lambda image: None)
                     if expected == 'board-dependent':
-                        threshold = 700 if board == 'labplus_owl_xcard' else (1000 if board == 'labplus_owl_2024' else 2000)
+                        threshold = 600 if board == 'labplus_owl_xcard' else (1000 if board == 'labplus_owl_2024' else 2000)
                         expected = 0 if blob_sizes[0][0] >= threshold else None
                     elif expected == 'xcard-only':
                         expected = 0 if board == 'labplus_owl_xcard' else None

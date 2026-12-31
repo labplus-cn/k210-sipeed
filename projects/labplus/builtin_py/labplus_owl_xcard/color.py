@@ -169,7 +169,7 @@ class Color(object):
                 for b in blobs_roi:
                     pixels = b.pixels()
                     # Allow a smaller solid-color region inside the 40x40 ROI.
-                    if pixels >= 700 and pixels > best_pixels:
+                    if pixels >= 600 and pixels > best_pixels:
                         best_pixels = pixels
                         id = i
             del blobs_roi
