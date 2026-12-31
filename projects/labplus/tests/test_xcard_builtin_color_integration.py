@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 from test_mode_initialization import load_camera
 from test_xcard_boot_pack import pack
+from xcard_record_test_support import mapped_store
 
 
 class BuiltinColorIntegrationTests(unittest.TestCase):
@@ -66,7 +67,8 @@ class BuiltinColorIntegrationTests(unittest.TestCase):
             def mapped_open(path, *args, **kwargs):
                 return original_open(flash / str(path).rsplit('/', 1)[-1], *args, **kwargs)
             env['open'] = mapped_open
-            with patch.object(os, 'listdir', lambda path: original_listdir(flash)), \
+            with patch.dict('sys.modules', {'xcard_record_store': mapped_store(str(flash))}), \
+                    patch.object(os, 'listdir', lambda path: original_listdir(flash)), \
                     patch.object(cls, 'change_camera', lambda self: None):
                 camera.process_cmd(offline_init)
                 self.assertTrue(camera.color.read_only)

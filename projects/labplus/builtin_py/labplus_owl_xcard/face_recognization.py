@@ -333,6 +333,12 @@ class Face_recognization(object):
 
     #保存数据
     def save_data(self, record_ftr):
+        if self.record_path == '/flash/xcard_face_creative.txt':
+            records = self.record_ftrs + [record_ftr]
+            if len(records) >= self.face_num:
+                from xcard_record_store import replace_records
+                replace_records(self.record_path, records)
+            return
         with open(self.record_path, "a") as f:
             f.write(str(record_ftr))
             f.write("\n")
@@ -341,7 +347,11 @@ class Face_recognization(object):
     #载入数据
     def load_data(self):
         if(self.feature_file_exits):
-            with open(self.record_path, "rb") as f:
+            path = self.record_path
+            if path == '/flash/xcard_face_creative.txt':
+                from xcard_record_store import active_path
+                path = active_path(path)
+            with open(path, "rb") as f:
                 while(1):
                     line = f.readline()
                     if not line:
@@ -379,8 +389,12 @@ class Face_recognization(object):
     def init_data(self):
         import os
         self.feature_file_exits = 0
+        path = self.record_path
+        if path == '/flash/xcard_face_creative.txt':
+            from xcard_record_store import active_path
+            path = active_path(path)
         for v in os.listdir('/flash'):
-            if v == self.record_path.rsplit('/', 1)[-1]:
+            if v == path.rsplit('/', 1)[-1]:
                 self.feature_file_exits = 1
     
         if(self.feature_file_exits==0):
@@ -391,8 +405,9 @@ class Face_recognization(object):
     def clear_data(self):
         if getattr(self, 'face_source', 0) == 1:
             raise RuntimeError('built-in face database is read-only')
-        with open(self.record_path, "w") as f:
-            f.close()
+        if self.record_path != '/flash/xcard_face_creative.txt':
+            with open(self.record_path, "w") as f:
+                f.close()
         self.record_ftr = []
         self.record_ftrs = []
         time.sleep_ms(5)

@@ -9,6 +9,7 @@ import unittest
 from unittest.mock import patch
 
 from test_mode_initialization import load_camera
+from xcard_record_test_support import mapped_store
 
 PROJECT = Path(__file__).resolve().parents[1]
 SOURCE = PROJECT / 'builtin_py' / 'labplus_owl_xcard' / 'self_learning_classifier.py'
@@ -94,13 +95,15 @@ class WorkspaceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             def mapped_open(path, *args, **kwargs):
                 return original_open(os.path.join(directory, str(path).rsplit('/', 1)[-1]), *args, **kwargs)
-            with patch('builtins.open', mapped_open), patch('os.listdir', lambda _: [e.name for e in os.scandir(directory)]):
+            with patch('builtins.open', mapped_open), patch('os.listdir', lambda _: [e.name for e in os.scandir(directory)]), \
+                    patch.dict('sys.modules', {'xcard_record_store': mapped_store(directory)}):
                 builtin_path = '/flash/xcard_face_builtin.txt'
                 with open(builtin_path, 'w') as f:
                     f.write('[9, 9]\n')
                 def user(workspace):
                     obj = object.__new__(cls)
                     obj.face_source = 0
+                    obj.face_num = 1
                     obj.record_path = '/flash/xcard_face_' + workspace + '.txt'
                     obj.record_ftrs = []
                     obj.init_data()
@@ -277,7 +280,8 @@ class WorkspaceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             def mapped_open(path, *args, **kwargs):
                 return original_open(os.path.join(directory, str(path).rsplit('/', 1)[-1]), *args, **kwargs)
-            with patch('builtins.open', mapped_open), patch('os.listdir', lambda _: [e.name for e in os.scandir(directory)]):
+            with patch('builtins.open', mapped_open), patch('os.listdir', lambda _: [e.name for e in os.scandir(directory)]), \
+                    patch.dict('sys.modules', {'xcard_record_store': mapped_store(directory)}):
                 for filename, classname, mode, attr, flag, field, first, second, replacement in cases:
                     with self.subTest(feature=classname):
                         camera, env = load_camera('labplus_owl_xcard')
@@ -293,6 +297,7 @@ class WorkspaceTests(unittest.TestCase):
                         def factory(**kwargs):
                             obj = object.__new__(cls)
                             obj.record_path = kwargs['record_path']
+                            obj.face_num = 1
                             setattr(obj, flag, 0)
                             setattr(obj, field, [])
                             obj.flag_add = 0
@@ -331,6 +336,7 @@ class WorkspaceTests(unittest.TestCase):
             obj.read_only = kwargs['read_only']
             obj.color_file_exits = 0
             obj.threshold_list = []
+            obj._enrollment_target = 1
             obj.flag_add = 0
             obj.init_data()
             obj.load_data()
@@ -341,7 +347,8 @@ class WorkspaceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             def mapped_open(path, *args, **kwargs):
                 return original_open(os.path.join(directory, str(path).rsplit('/', 1)[-1]), *args, **kwargs)
-            with patch('builtins.open', mapped_open), patch('os.listdir', lambda _: [e.name for e in os.scandir(directory)]):
+            with patch('builtins.open', mapped_open), patch('os.listdir', lambda _: [e.name for e in os.scandir(directory)]), \
+                    patch.dict('sys.modules', {'xcard_record_store': mapped_store(directory)}):
                 with mapped_open('/flash/xcard_color_offline.txt', 'w') as f:
                     f.write('(1, 2, 3, 4, 5, 6)\n')
                 camera._process_uart_frame(packet(2))
@@ -379,7 +386,17 @@ class WorkspaceTests(unittest.TestCase):
             obj.record_path = '/flash/xcard_color_creative.txt'
             obj.read_only = False
             obj.threshold_list, obj.index = [], -1
-            with patch('builtins.open', mapped_open):
+            obj._enrollment_target = 1
+            with original_open(os.path.join(directory, 'xcard_color_creative.txt'), 'w') as f:
+                f.write('(2, 3, 4, 5, 6, 7)\n')
+            store = mapped_store(directory)
+            real_store_open = store.open
+            def failing_store_open(path, mode='r', *args, **kwargs):
+                if str(path).endswith('.new') and mode == 'wb':
+                    raise OSError('write failed')
+                return real_store_open(path, mode, *args, **kwargs)
+            store.open = failing_store_open
+            with patch('builtins.open', mapped_open), patch.dict('sys.modules', {'xcard_record_store': store}):
                 obj.clear_data()
                 with self.assertRaisesRegex(OSError, 'write failed'):
                     obj.save_data((7, 8, 9, 10, 11, 12))
@@ -775,6 +792,8 @@ class WorkspaceTests(unittest.TestCase):
         camera.slc = SimpleNamespace(storage_path=None)
         for action in (4, 5):
             for name in ('xcard_face_offline.txt', '/flash/./xcard_color_creative.txt',
+                         '/flash/xcard_color_creative.txt.bak', 'xcard_color_creative.txt.new',
+                         '/flash/xcard_face_creative.txt.bak', 'xcard_face_creative.txt.new',
                          '/flash/xcard_face_builtin.txt', 'xcard_face_builtin.txt',
                          '/flash/../flash/xcard_slc_creative.classifier',
                          '/flash/xcard_slc_offline.classifier.0',

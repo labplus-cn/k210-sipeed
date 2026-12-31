@@ -106,6 +106,7 @@ class Color(object):
         if self.read_only:
             raise RuntimeError('offline built-in color data is read-only')
         self.flag_add = 1
+        self._enrollment_target = num
         sequence = self._color_button_sequence
         pressed = sequence != self._color_button_handled
         self._color_button_handled = sequence
@@ -189,6 +190,12 @@ class Color(object):
     def save_data(self, record):
         if self.read_only:
             raise RuntimeError('offline built-in color data is read-only')
+        if self.record_path == '/flash/xcard_color_creative.txt':
+            records = self.threshold_list + [record]
+            if len(records) >= self._enrollment_target:
+                from xcard_record_store import replace_records
+                replace_records(self.record_path, records)
+            return
         print('color_record')
         with open(self.record_path, "a") as f:
             f.write(str(record))
@@ -198,7 +205,11 @@ class Color(object):
     #载入数据
     def load_data(self):
         if(self.color_file_exits):
-            with open(self.record_path, "r") as f:
+            path = self.record_path
+            if path == '/flash/xcard_color_creative.txt':
+                from xcard_record_store import active_path
+                path = active_path(path)
+            with open(path, "r") as f:
                 while(1):
                     line = f.readline()
                     if not line:
@@ -210,8 +221,12 @@ class Color(object):
     #初始化数据
     def init_data(self):
         import os
+        path = self.record_path
+        if path == '/flash/xcard_color_creative.txt':
+            from xcard_record_store import active_path
+            path = active_path(path)
         for v in os.listdir('/flash'):
-            if v == self.record_path.rsplit('/', 1)[-1]:
+            if v == path.rsplit('/', 1)[-1]:
                 self.color_file_exits = 1
     
         if(self.color_file_exits==0):
@@ -226,8 +241,9 @@ class Color(object):
             raise RuntimeError('offline built-in color data is read-only')
         self._color_button_handled = getattr(self, '_color_button_sequence', 0)
         self._color_button_last_ms = None
-        with open(self.record_path, "w") as f:
-            f.close()
+        if self.record_path != '/flash/xcard_color_creative.txt':
+            with open(self.record_path, "w") as f:
+                f.close()
         self.threshold_list = []
         self.index = -1
         time.sleep_ms(3)

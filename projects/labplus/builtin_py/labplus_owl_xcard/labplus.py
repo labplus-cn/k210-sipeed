@@ -489,7 +489,8 @@ class AICamera(object):
             raise ValueError('reserved built-in face database path')
         for workspace in ('offline', 'creative'):
             for feature in ('face', 'color'):
-                if basename == 'xcard_' + feature + '_' + workspace + '.txt':
+                base = 'xcard_' + feature + '_' + workspace + '.txt'
+                if basename in (base, base + '.bak', base + '.new'):
                     raise ValueError('reserved workspace path')
             slc_base = 'xcard_slc_' + workspace + '.classifier'
             if basename == slc_base or basename.startswith(slc_base + '.'):
@@ -663,6 +664,7 @@ class AICamera(object):
                     self.color.flag_add = 0
                     self.k210.flag_color_recognize = 0
                     self.color.clear_data()
+                    self.color._enrollment_target = CMD[5]
                     self.k210.flag_color_add = CMD[5]
                     self.color.flag_add = 1
                 elif(CMD[3]==COLOE_MODE and CMD[4]==0x03):

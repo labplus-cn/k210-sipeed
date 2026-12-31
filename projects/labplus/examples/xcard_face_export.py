@@ -44,6 +44,17 @@ def _export(kind, workspace, files):
     if 'sd' not in os.listdir('/'):
         raise OSError('SD card is not mounted at /sd')
     source = files[workspace]
+    if workspace == 'creative':
+        # Updated firmware may retain the last committed records in .bak when
+        # an enrollment replacement was interrupted.
+        try:
+            from xcard_record_store import active_path
+        except ImportError:
+            active_path = None
+            if _exists(source + '.bak'):
+                raise OSError('record recovery support unavailable; update camera firmware')
+        if active_path is not None:
+            source = active_path(source)
     if not _exists(source):
         raise OSError(kind + ' database not found: ' + source)
 

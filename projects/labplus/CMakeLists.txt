@@ -1,5 +1,10 @@
 cmake_minimum_required(VERSION 3.9)
 
+# The MicroPython component collects frozen modules during CMake configure.
+# Track this XCard module so existing build directories also pick it up.
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/builtin_py/labplus_owl_xcard/xcard_record_store.py")
+
 
 # Get SDK path
 if(NOT SDK_PATH)
