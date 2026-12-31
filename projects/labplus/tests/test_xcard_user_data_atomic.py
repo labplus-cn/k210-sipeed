@@ -178,6 +178,32 @@ class RecordStorageTests(unittest.TestCase):
                     store.replace_records(path, [(1, 2, 3, 4, 5, 6)])
             self.assertEqual(Path(store.active_path(path)).read_bytes(), b'previous\n')
 
+    def test_flush_failure_preserves_online_old_and_offline_data_then_retry_succeeds(self):
+        for kind in ('face', 'color'):
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as tmp:
+                path = str(Path(tmp) / ('xcard_' + kind + '_creative.txt'))
+                offline = Path(tmp) / ('xcard_' + kind + '_offline.txt')
+                Path(path).write_bytes(b'old\n')
+                offline.write_bytes(b'offline\n')
+                real_open = open
+                class FailedFlush:
+                    def __init__(self, file): self.file = file
+                    def __enter__(self): return self
+                    def __exit__(self, *args): return self.file.__exit__(*args)
+                    def write(self, data): return self.file.write(data)
+                    def flush(self): raise OSError(5, 'flush failed')
+                def fail_open(name, mode='r', *args, **kwargs):
+                    file = real_open(name, mode, *args, **kwargs)
+                    return FailedFlush(file) if name == path + '.new' and mode == 'wb' else file
+                with patch.object(store, 'open', fail_open, create=True):
+                    with self.assertRaises(OSError):
+                        store.replace_records(path, [(1, 2, 3, 4, 5, 6)])
+                self.assertEqual(Path(store.active_path(path)).read_bytes(), b'old\n')
+                self.assertEqual(offline.read_bytes(), b'offline\n')
+                store.replace_records(path, [(1, 2, 3, 4, 5, 6)])
+                self.assertEqual(Path(store.active_path(path)).read_bytes(), b'(1, 2, 3, 4, 5, 6)\n')
+                self.assertEqual(offline.read_bytes(), b'offline\n')
+
     def test_readback_mismatch_and_stat_error_keep_old_record(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = str(Path(tmp) / 'xcard_color_creative.txt')
